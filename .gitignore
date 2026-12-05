@@ -1,0 +1,14 @@
+node_modules/
+out/
+dist/
+release/
+*.log
+.env
+.env.*
+**/__pycache__/
+resources/bin/*.exe
+resources/bin/*.dll
+/health.json
+/ledger.json
+/config.json
+/vault.json

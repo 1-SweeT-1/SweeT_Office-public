@@ -1,0 +1,25 @@
+appId: com.sweetoffice.desktop
+productName: "SweeT Office"
+asar: true
+directories:
+  output: release
+files:
+  - out/**/*
+  - "!**/*.map"
+  - "!src/**"
+  - "!tests/**"
+  - package.json
+extraResources:
+  - from: resources/bin
+    to: bin
+    filter:
+      - "**/*"
+      - "!README.md"
+  - from: resources/skills
+    to: skills
+win:
+  target:
+    - nsis
+    - portable
+  signExecutable: false
+afterPack: ./scripts/after-pack-fuses.cjs

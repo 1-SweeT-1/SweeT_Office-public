@@ -1,0 +1,296 @@
+/**
+ * Built-in provider presets for SweeT Office
+ */
+import type { ProviderPreset } from './types';
+
+export const PRESETS: ProviderPreset[] = [
+  {
+    id: 'anthropic-claude-3-opus',
+    name: 'Claude 3 Opus',
+    providerId: 'anthropic',
+    model: 'claude-3-opus-20240229',
+    contextWindow: 150000,
+    supportsStreaming: true,
+    supportsImages: true,
+    supportsTools: true,
+    supportsReasoning: true,
+  },
+  {
+    id: 'anthropic-claude-3-sonnet',
+    name: 'Claude 3 Sonnet',
+    providerId: 'anthropic',
+    model: 'claude-3-sonnet-20240229',
+    contextWindow: 200000,
+    supportsStreaming: true,
+    supportsImages: true,
+    supportsTools: true,
+    supportsReasoning: true,
+  },
+  {
+    id: 'anthropic-claude-3-haiku',
+    name: 'Claude 3 Haiku',
+    providerId: 'anthropic',
+    model: 'claude-3-haiku-20240307',
+    contextWindow: 200000,
+    supportsStreaming: true,
+    supportsImages: true,
+    supportsTools: true,
+    supportsReasoning: true,
+  },
+  {
+    id: 'anthropic-claude-3.5-sonnet',
+    name: 'Claude 3.5 Sonnet',
+    providerId: 'anthropic',
+    model: 'claude-3-5-sonnet-20241022',
+    contextWindow: 200000,
+    supportsStreaming: true,
+    supportsImages: true,
+    supportsTools: true,
+    supportsReasoning: true,
+  },
+  {
+    id: 'anthropic-claude-3.5-opus',
+    name: 'Claude 3.5 Opus',
+    providerId: 'anthropic',
+    model: 'claude-3-5-opus-20241022',
+    contextWindow: 500000,
+    supportsStreaming: true,
+    supportsImages: true,
+    supportsTools: true,
+    supportsReasoning: true,
+  },
+  {
+    id: 'openai-gpt-4o',
+    name: 'GPT-4o',
+    providerId: 'openai',
+    model: 'gpt-4o',
+    contextWindow: 128000,
+    supportsStreaming: true,
+    supportsImages: true,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'openai-gpt-4o-mini',
+    name: 'GPT-4o Mini',
+    providerId: 'openai',
+    model: 'gpt-4o-mini',
+    contextWindow: 128000,
+    supportsStreaming: true,
+    supportsImages: true,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'openai-gpt-4-turbo',
+    name: 'GPT-4 Turbo',
+    providerId: 'openai',
+    model: 'gpt-4-turbo',
+    contextWindow: 128000,
+    supportsStreaming: true,
+    supportsImages: true,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'openai-gpt-4',
+    name: 'GPT-4',
+    providerId: 'openai',
+    model: 'gpt-4',
+    contextWindow: 8192,
+    supportsStreaming: true,
+    supportsImages: true,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'google-gemini-pro',
+    name: 'Gemini Pro (OpenAI Compat)',
+    providerId: 'openai',
+    model: 'google/gemini-pro',
+    contextWindow: 1048576,
+    supportsStreaming: true,
+    supportsImages: true,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'google-gemini-1.5-pro',
+    name: 'Gemini 1.5 Pro (OpenAI Compat)',
+    providerId: 'openai',
+    model: 'google/gemini-1.5-pro',
+    contextWindow: 1048576,
+    supportsStreaming: true,
+    supportsImages: true,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'groq-llama-3.1-70b',
+    name: 'Llama 3.1 70B (Groq)',
+    providerId: 'openai',
+    model: 'llama-3.1-70b-versatile',
+    contextWindow: 32768,
+    supportsStreaming: true,
+    supportsImages: false,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'groq-llama-3.1-8b',
+    name: 'Llama 3.1 8B (Groq)',
+    providerId: 'openai',
+    model: 'llama-3.1-8b-versatile',
+    contextWindow: 32768,
+    supportsStreaming: true,
+    supportsImages: false,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'cerebras-llama-3.1-70b',
+    name: 'Llama 3.1 70B (Cerebras)',
+    providerId: 'openai',
+    model: 'llama-3.1-70b',
+    contextWindow: 32768,
+    supportsStreaming: true,
+    supportsImages: false,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'openrouter-qwen-2.5-coder-32b',
+    name: 'Qwen 2.5 Coder 32B (OpenRouter)',
+    providerId: 'openai',
+    model: 'qwen/qwen-2.5-coder-32b-72b-instruct',
+    contextWindow: 32768,
+    supportsStreaming: true,
+    supportsImages: false,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'mistral-mixtral-8x7b',
+    name: 'Mixtral 8x7B (Mistral)',
+    providerId: 'openai',
+    model: 'mistral-large-latest',
+    contextWindow: 32768,
+    supportsStreaming: true,
+    supportsImages: false,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'sambanova-meta-llama-3.1-405b',
+    name: 'Llama 3.1 405B (SamSage)',
+    providerId: 'openai',
+    model: 'meta-llama-3.1-405b',
+    contextWindow: 32768,
+    supportsStreaming: true,
+    supportsImages: false,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'deepseek-coder-v2',
+    name: 'DeepSeek Coder V2',
+    providerId: 'openai',
+    model: 'deepseek-coder-v2-lite',
+    contextWindow: 128000,
+    supportsStreaming: true,
+    supportsImages: false,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'xai-robot-v1',
+    name: 'xAI Robo V1',
+    providerId: 'openai',
+    model: 'xai-robot-v1',
+    contextWindow: 1000000,
+    supportsStreaming: true,
+    supportsImages: true,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'together-llama-3.1-405b',
+    name: 'Llama 3.1 405B (Together)',
+    providerId: 'openai',
+    model: 'meta-llama/Llama-3.1-405B-FP8-Turbo',
+    contextWindow: 32768,
+    supportsStreaming: true,
+    supportsImages: false,
+    supportsTools: true,
+    supportsReasoning: false,
+  },
+  {
+    id: 'ollama-llama3',
+    name: 'Llama 3 (Ollama)',
+    providerId: 'openai',
+    model: 'llama3:latest',
+    contextWindow: 8192,
+    supportsStreaming: true,
+    supportsImages: false,
+    supportsTools: false,
+    supportsReasoning: false,
+    local: true,
+    requiresKey: false,
+  },
+  {
+    id: 'lmstudio-meta-llama-3.1-8b',
+    name: 'Llama 3.1 8B (LM Studio)',
+    providerId: 'openai',
+    model: 'meta-llama-3.1-8b-instruct',
+    contextWindow: 8192,
+    supportsStreaming: true,
+    supportsImages: false,
+    supportsTools: false,
+    supportsReasoning: false,
+    local: true,
+    requiresKey: false,
+  },
+  {
+    id: 'freellmapi',
+    name: 'FreeLLMAPI',
+    providerId: 'openai',
+    baseUrl: 'http://localhost:3001/v1',
+    editableBaseUrl: true,
+    model: 'gpt-4o-mini',
+    contextWindow: 128000,
+    supportsStreaming: true,
+    supportsImages: false,
+    supportsTools: true,
+    supportsReasoning: false,
+    local: true,
+    requiresKey: true,
+  },
+];
+
+/**
+ * Find a preset by ID or providerId:model key
+ * Supports multiple formats:
+ * - "anthropic-claude-3-opus-20240229" (preset id format)
+ * - "anthropic:claude-3-opus-20240229" (provider:model format)
+ */
+export function presetById(id: string): ProviderPreset | undefined {
+  return PRESETS.find(p => {
+    // Direct ID match
+    if (p.id === id) return true;
+
+    // providerId:model match
+    const byProviderAndModel = `${p.providerId}:${p.model}`;
+    if (byProviderAndModel === id) return true;
+
+    // Normalize both sides for dots/dashes in version numbers (3.5 vs 3-5)
+    const normalizedId = id.replace(/\.(\d+)/g, '-$1').replace(/[-:]/g, ':');
+    const normalizedPreset = byProviderAndModel.replace(/\.(\d+)/g, '-$1').replace(/[-:]/g, ':');
+    if (normalizedPreset === normalizedId) return true;
+
+    // Also check normalized ID against preset.id
+    const normalizedPresetId = p.id.replace(/[-:]/g, ':');
+    if (normalizedPresetId === normalizedId) return true;
+
+    return false;
+  });
+}
