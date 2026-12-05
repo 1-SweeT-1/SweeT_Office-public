@@ -1,8 +1,8 @@
 /**
  * Atomic JSON file read/write utilities
  */
-import { readFileSync, writeFileSync, renameSync, unlinkSync, accessSync, mkdirSync } from 'fs';
-import { join, dirname } from 'path';
+import { readFileSync, writeFileSync, renameSync, unlinkSync, accessSync, mkdirSync, readdirSync, existsSync } from 'fs';
+import { join, dirname, resolve } from 'path';
 
 // Get the data directory - uses Electron's userData path when available, otherwise cwd
 let _dataDir: string | undefined;
@@ -30,6 +30,45 @@ export function getDataDir(): string {
 
   _dataDir = userDataPath || process.cwd();
   return _dataDir!;
+}
+
+export function getDefaultWorkspaceDir(): string {
+  return join(getDataDir(), 'workspace');
+}
+
+export function resolveEffectiveWorkspaceDir(
+  settings?: { workspaceDir?: string; defaultWorkspace?: string },
+  ensureExists = false
+): string {
+  const chosen = settings?.workspaceDir?.trim() || settings?.defaultWorkspace?.trim();
+  const target = chosen ? resolve(chosen) : getDefaultWorkspaceDir();
+  if (ensureExists) {
+    mkdirSync(target, { recursive: true });
+  }
+  return target;
+}
+
+const APP_INTERNAL_ENTRIES = new Set([
+  'config.json',
+  'vault.json',
+  'runs',
+  'logs',
+  'skills',
+  'skill-manifests',
+  'companies',
+  'workspace',
+  'starwire-cache.json',
+]);
+
+export function hasLegacyUserFilesInDataDir(): boolean {
+  try {
+    const dir = getDataDir();
+    if (!existsSync(dir)) return false;
+    const entries = readdirSync(dir);
+    return entries.some((name) => !APP_INTERNAL_ENTRIES.has(name.toLowerCase()));
+  } catch {
+    return false;
+  }
 }
 
 export function setDataDir(dir: string): void {

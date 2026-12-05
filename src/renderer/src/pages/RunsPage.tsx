@@ -55,6 +55,8 @@ const RunsPage: React.FC = () => {
       runs_history: { ar: 'تاريخ التنفيذات', en: 'Run History' },
       no_runs: { ar: 'لا توجد مهام بعد', en: 'No tasks yet' },
       empty_runs: { ar: 'ابدأ من المقر لإنشاء أول مهمة', en: 'Start from Office to create your first run' },
+      no_filtered_runs: { ar: 'لا توجد مهام مطابقة للتصفية', en: 'No matching tasks' },
+      empty_filtered_runs: { ar: 'جرّب اختيار تصفية أخرى أو "الكل"', en: 'Try selecting another filter or "All"' },
       steps: { ar: 'الخطوات', en: 'Steps' },
       step: { ar: 'خطوة', en: 'Step' },
       follow_up: { ar: 'متابعة', en: 'Follow-up' },
@@ -128,7 +130,7 @@ const RunsPage: React.FC = () => {
     statusFilter === 'all' ? true : run.status === statusFilter
   );
 
-  const selectedRun = runHistory.find(r => r.id === selectedRunId);
+  const selectedRun = filteredRuns.find(r => r.id === selectedRunId);
 
   return (
     <div className="grid" style={{ gap: 'var(--space-5)' }}>
@@ -159,8 +161,8 @@ const RunsPage: React.FC = () => {
           <div className="icon">
             <Calendar size={22} />
           </div>
-          <h3>{t('no_runs')}</h3>
-          <p className="muted small">{t('empty_runs')}</p>
+          <h3>{runHistory.length > 0 ? t('no_filtered_runs') : t('no_runs')}</h3>
+          <p className="muted small">{runHistory.length > 0 ? t('empty_filtered_runs') : t('empty_runs')}</p>
         </div>
       ) : (
         <div className="grid cols">
@@ -188,7 +190,16 @@ const RunsPage: React.FC = () => {
                 </div>
 
                 <div className="row between small muted">
-                  <span>{new Date(run.createdAt).toLocaleString(isAr ? 'ar-EG' : 'en-US')}</span>
+                  <time
+                    dateTime={run.createdAt}
+                    dir={isAr ? 'rtl' : 'ltr'}
+                    style={{ unicodeBidi: 'isolate' }}
+                  >
+                    {new Intl.DateTimeFormat(isAr ? 'ar-EG' : 'en-US', {
+                      dateStyle: 'short',
+                      timeStyle: 'short',
+                    }).format(new Date(run.createdAt))}
+                  </time>
                   <span className="badge">
                     {run.steps?.length || 0} {t('steps')}
                   </span>
@@ -210,7 +221,10 @@ const RunsPage: React.FC = () => {
       {selectedRun && (
         <div className="card pad-lg grid" style={{ gap: 'var(--space-4)' }}>
           <div className="run-head" style={{ padding: 0, borderBottom: '1px solid var(--border)', paddingBottom: 'var(--space-3)' }}>
-            <h2 className="ltr grow">{selectedRun.id.slice(0, 16)}...</h2>
+            <div className="grow">
+              <h2 style={{ margin: 0 }}>{getRunTitle(selectedRun)}</h2>
+              <div className="ltr muted small">{selectedRun.id.slice(0, 8)}</div>
+            </div>
             <span className={getBadgeClass(selectedRun.status)}>{getStatusText(selectedRun.status)}</span>
             {(selectedRun.status === 'completed' || selectedRun.status === 'failed' || selectedRun.status === 'cancelled') && (
               <>

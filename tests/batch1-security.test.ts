@@ -37,7 +37,7 @@ describe('Batch 1 Item 2: Skill SHA-256 manifest integrity', () => {
     prevDataDir = getDataDir();
     tmpRoot = mkdtempSync(join(tmpdir(), 'sweet-skill-int-'));
     skillsRoot = join(tmpRoot, 'skills');
-    workspaceDir = join(tmpRoot, 'ws');
+    workspaceDir = join(tmpRoot, 'workspace');
     mkdirSync(join(skillsRoot, 'demo-skill'), { recursive: true });
     mkdirSync(workspaceDir, { recursive: true });
     setDataDir(tmpRoot);
@@ -118,7 +118,7 @@ describe('Batch 1 Items 1 & 3: Untrusted-content gating & scoped script approval
     prevDataDir = getDataDir();
     tmpRoot = mkdtempSync(join(tmpdir(), 'sweet-gating-'));
     skillsRoot = join(tmpRoot, 'skills');
-    workspaceDir = join(tmpRoot, 'ws');
+    workspaceDir = join(tmpRoot, 'workspace');
     mkdirSync(join(skillsRoot, 's1'), { recursive: true });
     mkdirSync(workspaceDir, { recursive: true });
     setDataDir(tmpRoot);
@@ -350,7 +350,7 @@ describe('Batch 1.1 Items 1, 2, 3: userData manifests, no SWEET_SKILLS_DIR, trus
     tmpRoot = mkdtempSync(join(tmpdir(), 'sweet-b11-'));
     dataDir = join(tmpRoot, 'userData');
     skillsRoot = join(tmpRoot, 'skills');
-    workspaceDir = join(tmpRoot, 'ws');
+    workspaceDir = join(tmpRoot, 'workspace');
     mkdirSync(dataDir, { recursive: true });
     mkdirSync(join(skillsRoot, 'manual-skill'), { recursive: true });
     mkdirSync(workspaceDir, { recursive: true });

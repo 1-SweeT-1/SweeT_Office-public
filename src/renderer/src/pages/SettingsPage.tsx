@@ -3,8 +3,18 @@ import { Folder, FolderOpen, Save, Play, Trash2, RotateCcw } from 'lucide-react'
 import { useAppStore } from '../store/appStore';
 import { AppSettings } from '@shared/types';
 
+const LEGACY_NOTICE_DISMISSED_KEY = 'sweet.legacyWorkspaceNoticeDismissed';
+
 const SettingsPage: React.FC = () => {
-  const { settings, updateSettings, activeCompany, switchCompany, companies, lang, schedules, removeSchedule, runScheduleNow } = useAppStore();
+  const { settings, updateSettings, activeCompany, switchCompany, companies, lang, schedules, removeSchedule, runScheduleNow, effectiveWorkspace, legacyWorkspaceNotice } = useAppStore();
+  const isAr = lang === 'ar';
+  const [noticeDismissed, setNoticeDismissed] = useState<boolean>(() => {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem(LEGACY_NOTICE_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const t = (key: string): string => {
     const translations: Record<string, { ar: string; en: string }> = {
@@ -297,6 +307,39 @@ const SettingsPage: React.FC = () => {
       </div>
 
       <div className="card pad-lg">
+        {legacyWorkspaceNotice && !noticeDismissed && (
+          <div
+            className="row between"
+            style={{
+              marginBottom: 'var(--space-3)',
+              padding: 'var(--space-3)',
+              borderRadius: 'var(--radius-md)',
+              border: '1px solid var(--border)',
+              background: 'var(--surface-2, rgba(255,255,255,0.03))',
+              gap: '12px',
+            }}
+          >
+            <span className="small">
+              {isAr
+                ? 'تم عزل المخرجات الجديدة في مجلد فرعي مخصص (workspace) لحماية بيانات التطبيق. الملفات القديمة في مجلد البيانات بقيت كما هي دون نقل أو حذف.'
+                : 'New task deliverables are now saved in a dedicated workspace subfolder to protect app data. Existing files in the old app data folder were left untouched.'}
+            </span>
+            <button
+              type="button"
+              className="btn ghost sm"
+              onClick={() => {
+                setNoticeDismissed(true);
+                try {
+                  localStorage.setItem(LEGACY_NOTICE_DISMISSED_KEY, '1');
+                } catch {
+                  // ignore
+                }
+              }}
+            >
+              {isAr ? 'إخفاء' : 'Dismiss'}
+            </button>
+          </div>
+        )}
         <div className="setting-row">
           <div className="text">
             <strong>{t('workspace_dir')}</strong>
@@ -307,6 +350,7 @@ const SettingsPage: React.FC = () => {
               type="text"
               className="input ltr"
               value={localSettings.defaultWorkspace || ''}
+              placeholder={effectiveWorkspace || ''}
               onChange={(e) => handleSettingChange('defaultWorkspace', e.target.value)}
               readOnly
               style={{ minWidth: '240px' }}
@@ -319,7 +363,14 @@ const SettingsPage: React.FC = () => {
                   handleSettingChange('defaultWorkspace', result.value);
                 }
               }}
-              title="Choose"
+              title={isAr ? 'اختيار مجلد' : 'Choose'}
+            >
+              <Folder size={16} />
+            </button>
+            <button
+              className="btn icon ghost"
+              onClick={() => window.api?.openWorkspace?.(activeCompany?.id || 'default')}
+              title={isAr ? 'فتح مجلد العمل' : 'Open Workspace'}
             >
               <FolderOpen size={16} />
             </button>

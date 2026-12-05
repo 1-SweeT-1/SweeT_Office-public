@@ -2,7 +2,7 @@
  * Multi-Agent Engine for SweeT Office
  */
 import { join } from 'path';
-import { existsSync, readFileSync, statSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'fs';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { chooseModel, recordTask, recordReview, Seat } from './router';
@@ -682,10 +682,10 @@ export async function executeToolCall(
   const untrustedActive = Boolean(ctx.stepCtx?.hasUntrustedOutput);
 
   const workspaceDir =
-    ctx.state?.settings?.workspaceDir ||
-    ctx.state?.settings?.defaultWorkspace ||
-    getDataDir() ||
-    process.cwd();
+    ctx.state?.settings?.workspaceDir?.trim() ||
+    ctx.state?.settings?.defaultWorkspace?.trim() ||
+    join(getDataDir(), 'workspace');
+  mkdirSync(workspaceDir, { recursive: true });
 
   let scriptPath = '';
   let scriptHash = '';

@@ -36,6 +36,22 @@ export function isAppUrl(rawUrl: string): boolean {
   }
 }
 
+export function isTrustedRendererUrl(
+  rawUrl: string,
+  opts: { isPackaged: boolean; devRendererUrl?: string }
+): boolean {
+  if (isAppUrl(rawUrl)) return true;
+  if (opts.isPackaged || !opts.devRendererUrl) return false;
+  try {
+    const url = new URL(rawUrl);
+    const devUrl = new URL(opts.devRendererUrl);
+    if (devUrl.protocol !== 'http:' && devUrl.protocol !== 'https:') return false;
+    return url.origin === devUrl.origin;
+  } catch {
+    return false;
+  }
+}
+
 export type ResolvedAsset =
   | { ok: true; filePath: string; contentType: string }
   | { ok: false; status: 403 | 404 };

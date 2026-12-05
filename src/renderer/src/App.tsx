@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import TitleBar from './components/TitleBar';
 import Sidebar from './components/Sidebar';
 import ApprovalModal from './components/ApprovalModal';
@@ -12,6 +12,56 @@ import SettingsPage from './pages/SettingsPage';
 import { useAppStore } from './store/appStore';
 import { useRunStore } from './store/runStore';
 import { ApprovalRequest } from '@shared/types';
+
+interface ErrorBoundaryProps {
+  children?: React.ReactNode;
+  onReload?: () => void;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+}
+
+export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  constructor(props: ErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): ErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error('Renderer ErrorBoundary caught:', error instanceof Error ? error.message : String(error));
+  }
+
+  render() {
+    if (this.state.hasError) {
+      const isAr = useAppStore.getState().lang === 'ar';
+      return (
+        <div className="app" style={{ display: 'grid', placeItems: 'center', minHeight: '100vh', padding: 24 }}>
+          <div className="card" style={{ maxWidth: 420, textAlign: 'center', padding: 24 }}>
+            <h2 style={{ marginBottom: 8 }}>
+              {isAr ? 'حدث خطأ غير متوقع في الواجهة' : 'Something went wrong in the interface'}
+            </h2>
+            <p className="muted small" style={{ marginBottom: 16 }}>
+              {isAr ? 'يمكنك إعادة تحميل النافذة للمتابعة.' : 'You can reload the window to continue.'}
+            </p>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => (this.props.onReload ? this.props.onReload() : window.location.reload())}
+            >
+              {isAr ? 'إعادة تحميل' : 'Reload'}
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 function App() {
   const { activePage, theme, lang } = useAppStore();
@@ -121,4 +171,12 @@ function App() {
   );
 }
 
-export default App;
+function AppWithErrorBoundary() {
+  return (
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
+  );
+}
+
+export default AppWithErrorBoundary;

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -56,6 +56,8 @@ describe('Task 5: Approval timeout, logging, details, localization, and repeated
     const { executeToolCall, respondApproval } = await import('../src/main/engine');
     const { getLogsDir } = await import('../src/main/logger');
     const events: Array<{ type: string; data: any }> = [];
+    const wsDir = join(tempDir, 'workspace');
+    mkdirSync(wsDir, { recursive: true });
     const host = {
       emit: (type: string, data: any) => {
         events.push({ type, data });
@@ -67,7 +69,7 @@ describe('Task 5: Approval timeout, logging, details, localization, and repeated
         companies: [{ id: 'main', name: { ar: 'الرئيسية', en: 'Main' }, departments: ['general'] }],
         agents: [{ id: 'writer-1', name: 'Writer', role: 'specialist', systemPrompt: 'Write', tools: ['write_file'] }],
         providers: [],
-        settings: { workspaceDir: tempDir, defaultWorkspace: tempDir, language: 'ar' },
+        settings: { workspaceDir: wsDir, defaultWorkspace: wsDir, language: 'ar' },
       }),
     };
 
@@ -76,7 +78,7 @@ describe('Task 5: Approval timeout, logging, details, localization, and repeated
       runId: 'run-write-1',
       companyId: 'main',
       agentId: 'writer-1',
-      workspaceDir: tempDir,
+      workspaceDir: wsDir,
       host,
       state: host.getState(),
       secrets: [],
@@ -95,7 +97,7 @@ describe('Task 5: Approval timeout, logging, details, localization, and repeated
 
     const reqEvent = events.find((e) => e.type === 'approval');
     expect(reqEvent).toBeTruthy();
-    expect(reqEvent!.data.details.path).toBe(join(tempDir, 'notes', 'out.txt'));
+    expect(reqEvent!.data.details.path).toBe(join(wsDir, 'notes', 'out.txt'));
     expect(reqEvent!.data.details.size).toBe(450);
     expect(reqEvent!.data.details.preview).toBe('A'.repeat(300));
     expect(reqEvent!.data.reason).toMatch(/موافقة|write_file/);

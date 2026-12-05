@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog, shell, protocol } from 'electron';
 import { writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { APP_ORIGIN, APP_SCHEME, createRendererProtocolHandler, isAppUrl } from './protocol';
+import { APP_ORIGIN, APP_SCHEME, createRendererProtocolHandler, isTrustedRendererUrl } from './protocol';
 import {
   startRun,
   followUp,
@@ -13,10 +13,10 @@ import {
   pendingApprovals
 } from './engine';
 import { getRun, listRuns, deleteRun, migrateRunsCompanyId } from './runs';
-import { getLogsDir } from './logger';
+import { getLogsDir, writeAppLog } from './logger';
 import { proposeCompany } from './founder';
 import { loadConfig, saveConfig, canDeleteCompany } from './config';
-import { getDataDir } from './store';
+import { resolveEffectiveWorkspaceDir, hasLegacyUserFilesInDataDir } from './store';
 import type { Provider, Agent, Config, Company, Department, Schedule, AppSettings } from './config';
 import { setSecret, getSecret, hasSecret, deleteSecret, encryptionAvailable } from './vault';
 import { createBrowser, type BrowserInstance } from './browser';
@@ -86,6 +86,16 @@ try {
 let mainWindow: BrowserWindow | null = null;
 let browser: BrowserInstance | null = null;
 
+const UNHANDLED_GUARD = Symbol.for('sweet.unhandledRejectionInstalled');
+if (!(process as any)[UNHANDLED_GUARD]) {
+  (process as any)[UNHANDLED_GUARD] = true;
+  process.on('unhandledRejection', (reason) => {
+    const secrets = (appConfig?.providers || []).map((p) => p.apiKey).filter((k): k is string => Boolean(k));
+    const msg = scrubSecrets(reason instanceof Error ? reason.message : String(reason), secrets);
+    writeAppLog({ level: 'error', event: 'unhandled_rejection', category: 'error', message: msg }, { secrets });
+  });
+}
+
 // Single instance lock (bypassed for isolated --smoke-check / --capture-screenshots)
 const gotLock = isIsolatedSmoke ? true : app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -133,6 +143,15 @@ function createWindow(): BrowserWindow {
 
   mainWindow.webContents.on('will-navigate', (event) => {
     event.preventDefault();
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    writeAppLog({
+      level: 'error',
+      event: 'render_process_gone',
+      category: 'crash',
+      message: `reason=${details?.reason ?? 'unknown'} exitCode=${details?.exitCode ?? -1}`,
+    });
   });
 
   mainWindow.on('closed', () => {
@@ -459,7 +478,10 @@ function isEventTrusted(event: Electron.IpcMainInvokeEvent): boolean {
     event.sender === mainWindow.webContents &&
     event.senderFrame === mainWindow.webContents.mainFrame &&
     senderFrame &&
-    isAppUrl(senderFrame.url)
+    isTrustedRendererUrl(senderFrame.url, {
+      isPackaged: app.isPackaged,
+      devRendererUrl: process.env['ELECTRON_RENDERER_URL'],
+    })
   );
 }
 
@@ -696,6 +718,8 @@ handle('getState', async () => {
       providers: appConfig.providers || [],
       schedules: appConfig.schedules || [],
       settings: appConfig.settings || {},
+      effectiveWorkspace: resolveEffectiveWorkspaceDir(appConfig.settings),
+      legacyWorkspaceNotice: hasLegacyUserFilesInDataDir(),
       activeCompany: appConfig.companies?.[0],
       toolKeys: {
         kie: hasSecret('tool:kie'),
@@ -1089,8 +1113,9 @@ handle('listDeliverables', async (_event, companyId: string) => {
 });
 
 handle('openWorkspace', async (_event, companyId: string) => {
+  const workspaceRoot = resolveEffectiveWorkspaceDir(appConfig?.settings, true);
   const check = resolveAllowedOpenTarget(companyId, {
-    workspaceRoot: appConfig?.settings?.defaultWorkspace || getDataDir(),
+    workspaceRoot,
     logsDir: getLogsDir(),
     companyIds: (appConfig?.companies || []).map((c) => c.id),
   });
@@ -1110,7 +1135,7 @@ handle('openWorkspaceFile', async (_event, args: { companyId: string; relPath: s
     return { ok: false, error: 'companyId and relPath are required' };
   }
   try {
-    const workspace = appConfig?.settings?.defaultWorkspace || getDataDir();
+    const workspace = resolveEffectiveWorkspaceDir(appConfig?.settings, true);
     const fs = require('fs') as typeof import('fs');
     const { dirname } = await import('path');
     const safePath = resolveSafePath(workspace, args.relPath);

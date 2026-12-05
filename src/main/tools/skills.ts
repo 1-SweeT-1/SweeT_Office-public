@@ -9,6 +9,7 @@ import { ToolDefinition, ToolResult } from './types';
 import { resolveSkillsDir, resolveResourcePaths, scriptRuntime, detectScriptType, getInterpreter, missingNodeError, missingPythonError } from '../skills';
 import { sanitizeScriptEnv } from '../security';
 import { getDataDir } from '../store';
+import { resolveSafePath } from './files';
 
 export const SKILL_SCRIPT_TIMEOUT_MS = 30 * 60 * 1000; // 1,800,000 ms (30 minutes)
 
@@ -275,12 +276,12 @@ export async function copySkillFile(
     statSync(sourceFile);
     const content = readFileSync(sourceFile);
 
-    // Create destination directory if needed
-    const destDir = join(workspaceDir, input.destPath, '..');
+    const safeDest = resolveSafePath(workspaceDir, input.destPath);
+    const destDir = dirname(safeDest);
     mkdirSync(destDir, { recursive: true });
 
     // Write file
-    writeFileSync(join(workspaceDir, input.destPath), content);
+    writeFileSync(safeDest, content);
 
     return {
       success: true,

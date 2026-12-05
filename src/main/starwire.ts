@@ -4,7 +4,7 @@
  */
 import { join, basename, dirname } from 'path';
 import { readdirSync, mkdirSync, writeFileSync, renameSync, mkdtempSync, statSync } from 'fs';
-import { getDataDir } from './store';
+import { getDataDir, resolveEffectiveWorkspaceDir } from './store';
 import { writeSkillManifest, inspectSkillFiles } from './tools/skills';
 import { rmSync } from 'fs';
 
@@ -591,7 +591,7 @@ export async function removeInstalledSkill(skillId: string, targetDir?: string):
  */
 export async function listDeliverables(_companyId: string, targetDir?: string): Promise<{ ok: boolean; files?: string[]; error?: string }> {
   // Get workspace directory
-  const workspaceDir = targetDir || getDataDir();
+  const workspaceDir = targetDir || resolveEffectiveWorkspaceDir();
 
   try {
     if (!existsSync(workspaceDir)) {

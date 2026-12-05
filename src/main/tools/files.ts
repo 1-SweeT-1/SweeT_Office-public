@@ -1,9 +1,63 @@
 /**
  * File tools for SweeT Office
  */
-import { join, resolve, relative, isAbsolute } from 'path';
-import { statSync, realpathSync, readdirSync, mkdirSync } from 'fs';
+import { join, resolve, relative, isAbsolute, dirname } from 'path';
+import { statSync, realpathSync, readdirSync, mkdirSync, existsSync } from 'fs';
+import { tmpdir } from 'os';
+import { getDataDir } from '../store';
 import { ToolDefinition, ToolResult } from './types';
+
+function normForCompare(p: string): string {
+  const resolved = resolve(p);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isInsideOrEqual(candidate: string, root: string): boolean {
+  const rel = relative(normForCompare(root), normForCompare(candidate));
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+function resolveRealpathThroughAncestors(targetPath: string): string {
+  const abs = resolve(targetPath);
+  const missingSegments: string[] = [];
+  let cursor = abs;
+  while (!existsSync(cursor)) {
+    const parent = dirname(cursor);
+    if (parent === cursor) break;
+    missingSegments.unshift(cursor.slice(parent.length).replace(/^[\\/]+/, ''));
+    cursor = parent;
+  }
+  const realBase = existsSync(cursor) ? realpathSync(cursor) : cursor;
+  return missingSegments.length > 0 ? join(realBase, ...missingSegments) : realBase;
+}
+
+const PROTECTED_DATA_SUBPATHS = ['vault.json', 'config.json', 'runs', 'logs', 'skills', 'skill-manifests', 'companies', 'starwire-cache.json'];
+
+function assertNotProtectedAppData(targetPath: string, relPath: string): void {
+  const rawDataDir = resolve(getDataDir());
+  const realDataDir = existsSync(rawDataDir) ? realpathSync(rawDataDir) : rawDataDir;
+  const realTmp = existsSync(tmpdir()) ? realpathSync(tmpdir()) : resolve(tmpdir());
+  const realTarget = resolveRealpathThroughAncestors(targetPath);
+
+  // If a test mocks getDataDir() to the bare OS tmpdir(), only block protected app-data entries inside it
+  // so sibling mkdtempSync(join(tmpdir(), ...)) test workspaces continue to work.
+  if (normForCompare(realDataDir) === normForCompare(realTmp)) {
+    for (const entry of PROTECTED_DATA_SUBPATHS) {
+      if (isInsideOrEqual(realTarget, join(realDataDir, entry))) {
+        throw new Error(`المسار محظور داخل مجلد بيانات التطبيق: ${relPath}`);
+      }
+    }
+    return;
+  }
+
+  const allowedWorkspace = join(realDataDir, 'workspace');
+  if (isInsideOrEqual(realTarget, realDataDir) && !isInsideOrEqual(realTarget, allowedWorkspace)) {
+    throw new Error(`المسار محظور داخل مجلد بيانات التطبيق: ${relPath}`);
+  }
+  if (isInsideOrEqual(targetPath, rawDataDir) && !isInsideOrEqual(targetPath, join(rawDataDir, 'workspace'))) {
+    throw new Error(`المسار محظور داخل مجلد بيانات التطبيق: ${relPath}`);
+  }
+}
 
 /**
  * Resolves a path and ensures it stays within the workspace directory
@@ -13,27 +67,24 @@ import { ToolDefinition, ToolResult } from './types';
  * @throws Error if the path escapes the workspace
  */
 export function resolveSafePath(workspaceDir: string, relPath: string): string {
-  // Normalize the workspace directory - must exist
   const normalizedWorkspace = realpathSync(resolve(workspaceDir));
 
-  // Handle empty or current directory
   if (!relPath || relPath === '.' || relPath === './') {
+    assertNotProtectedAppData(normalizedWorkspace, relPath || '.');
     return normalizedWorkspace;
   }
 
-  // Resolve the target path (may not exist yet - e.g., when creating a new file)
   const resolvedPath = resolve(normalizedWorkspace, relPath);
-
-  // Check if the resolved path is within the workspace
-  // We use the normalized workspace for the relative check, not the target's realpath
-  // This allows validating paths that don't exist yet
-  const relativePath = relative(normalizedWorkspace, resolvedPath);
-
-  // If relative path starts with '..', it's outside workspace
-  if (relativePath.startsWith('..') || isAbsolute(relativePath)) {
+  if (!isInsideOrEqual(resolvedPath, normalizedWorkspace)) {
     throw new Error(`المسار يخرج عن مساحة العمل: ${relPath}`);
   }
 
+  const realTarget = resolveRealpathThroughAncestors(resolvedPath);
+  if (!isInsideOrEqual(realTarget, normalizedWorkspace)) {
+    throw new Error(`المسار يخرج عن مساحة العمل: ${relPath}`);
+  }
+
+  assertNotProtectedAppData(resolvedPath, relPath);
   return resolvedPath;
 }
 

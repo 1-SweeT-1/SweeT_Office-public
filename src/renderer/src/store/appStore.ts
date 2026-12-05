@@ -11,6 +11,8 @@ interface AppState {
   lang: 'ar' | 'en';
   activeCompany: Company | null;
   settings: AppSettings;
+  effectiveWorkspace?: string;
+  legacyWorkspaceNotice?: boolean;
   providers: Provider[];
   agents: Agent[];
   departments: Department[];
@@ -52,6 +54,8 @@ async function getInitialState(): Promise<Partial<AppState>> {
         return {
           activeCompany: data.activeCompany || data.companies?.[0] || null,
           settings: data.settings,
+          effectiveWorkspace: data.effectiveWorkspace || '',
+          legacyWorkspaceNotice: Boolean(data.legacyWorkspaceNotice),
           providers: data.providers || [],
           agents: data.agents || [],
           departments: data.departments || [],
