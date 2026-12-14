@@ -33,7 +33,11 @@ function resolveRealpathThroughAncestors(targetPath: string): string {
 
 const PROTECTED_DATA_SUBPATHS = ['vault.json', 'config.json', 'runs', 'logs', 'skills', 'skill-manifests', 'companies', 'starwire-cache.json'];
 
-function assertNotProtectedAppData(targetPath: string, relPath: string): void {
+function assertNotProtectedAppData(
+  targetPath: string,
+  relPath: string,
+  allowDataSubdir: 'workspace' | 'skills' | 'none' = 'workspace'
+): void {
   const rawDataDir = resolve(getDataDir());
   const realDataDir = existsSync(rawDataDir) ? realpathSync(rawDataDir) : rawDataDir;
   const realTmp = existsSync(tmpdir()) ? realpathSync(tmpdir()) : resolve(tmpdir());
@@ -43,6 +47,7 @@ function assertNotProtectedAppData(targetPath: string, relPath: string): void {
   // so sibling mkdtempSync(join(tmpdir(), ...)) test workspaces continue to work.
   if (normForCompare(realDataDir) === normForCompare(realTmp)) {
     for (const entry of PROTECTED_DATA_SUBPATHS) {
+      if (allowDataSubdir === 'skills' && entry === 'skills') continue;
       if (isInsideOrEqual(realTarget, join(realDataDir, entry))) {
         throw new Error(`المسار محظور داخل مجلد بيانات التطبيق: ${relPath}`);
       }
@@ -50,11 +55,18 @@ function assertNotProtectedAppData(targetPath: string, relPath: string): void {
     return;
   }
 
-  const allowedWorkspace = join(realDataDir, 'workspace');
-  if (isInsideOrEqual(realTarget, realDataDir) && !isInsideOrEqual(realTarget, allowedWorkspace)) {
+  const allowedSubdir = allowDataSubdir === 'none' ? null : join(realDataDir, allowDataSubdir);
+  const rawAllowedSubdir = allowDataSubdir === 'none' ? null : join(rawDataDir, allowDataSubdir);
+  if (
+    isInsideOrEqual(realTarget, realDataDir) &&
+    (!allowedSubdir || !isInsideOrEqual(realTarget, allowedSubdir))
+  ) {
     throw new Error(`المسار محظور داخل مجلد بيانات التطبيق: ${relPath}`);
   }
-  if (isInsideOrEqual(targetPath, rawDataDir) && !isInsideOrEqual(targetPath, join(rawDataDir, 'workspace'))) {
+  if (
+    isInsideOrEqual(targetPath, rawDataDir) &&
+    (!rawAllowedSubdir || !isInsideOrEqual(targetPath, rawAllowedSubdir))
+  ) {
     throw new Error(`المسار محظور داخل مجلد بيانات التطبيق: ${relPath}`);
   }
 }
@@ -66,11 +78,16 @@ function assertNotProtectedAppData(targetPath: string, relPath: string): void {
  * @returns The resolved absolute path
  * @throws Error if the path escapes the workspace
  */
-export function resolveSafePath(workspaceDir: string, relPath: string): string {
+export function resolveSafePath(
+  workspaceDir: string,
+  relPath: string,
+  options?: { allowDataSubdir?: 'workspace' | 'skills' | 'none' }
+): string {
+  const allowDataSubdir = options?.allowDataSubdir ?? 'workspace';
   const normalizedWorkspace = realpathSync(resolve(workspaceDir));
 
   if (!relPath || relPath === '.' || relPath === './') {
-    assertNotProtectedAppData(normalizedWorkspace, relPath || '.');
+    assertNotProtectedAppData(normalizedWorkspace, relPath || '.', allowDataSubdir);
     return normalizedWorkspace;
   }
 
@@ -84,7 +101,7 @@ export function resolveSafePath(workspaceDir: string, relPath: string): string {
     throw new Error(`المسار يخرج عن مساحة العمل: ${relPath}`);
   }
 
-  assertNotProtectedAppData(resolvedPath, relPath);
+  assertNotProtectedAppData(resolvedPath, relPath, allowDataSubdir);
   return resolvedPath;
 }
 

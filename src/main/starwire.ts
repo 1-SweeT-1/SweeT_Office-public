@@ -6,6 +6,8 @@ import { join, basename, dirname } from 'path';
 import { readdirSync, mkdirSync, writeFileSync, renameSync, mkdtempSync, statSync } from 'fs';
 import { getDataDir, resolveEffectiveWorkspaceDir } from './store';
 import { writeSkillManifest, inspectSkillFiles } from './tools/skills';
+import { resolveSafePath } from './tools/files';
+import { safeFetch } from './tools/net';
 import { rmSync } from 'fs';
 
 // Starwire index URL
@@ -97,8 +99,8 @@ export async function starwireFetch(url: string, maxAge = 300000): Promise<strin
     // Cache miss or invalid, will fetch fresh
   }
 
-  // Fetch from remote using base safeFetch
-  const response = await fetch(url, {
+  // Fetch from remote using strict safeFetch
+  const response = await safeFetch(url, {
     headers: {
       'User-Agent': 'SweeT-Office/1.0',
       'Accept': 'application/json'
@@ -275,7 +277,7 @@ export async function inspectRepo(repo: string): Promise<RepoInfo> {
   const apiUrl = `https://api.github.com/repos/${repo}`;
 
   // Fetch repo info
-  const response = await fetch(apiUrl, {
+  const response = await safeFetch(apiUrl, {
     headers: {
       'User-Agent': 'SweeT-Office/1.0',
       'Accept': 'application/vnd.github.v3+json'
@@ -293,7 +295,7 @@ export async function inspectRepo(repo: string): Promise<RepoInfo> {
   let skills: string[] = [];
   try {
     const contentsUrl = `https://api.github.com/repos/${repo}/contents`;
-    const contentsRes = await fetch(contentsUrl, {
+    const contentsRes = await safeFetch(contentsUrl, {
       headers: {
         'User-Agent': 'SweeT-Office/1.0',
         'Accept': 'application/vnd.github.v3+json'
@@ -332,6 +334,28 @@ function isSkillFolder(name: string): boolean {
   return folderPatterns.some(p => name.toLowerCase().startsWith(p?.toLowerCase() || ''));
 }
 
+const WINDOWS_RESERVED_NAME_RE = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
+
+export function isValidSkillIdentifier(id: string): boolean {
+  if (!id || !SKILL_ID_REGEX.test(id) || id.includes('..')) return false;
+  if (WINDOWS_RESERVED_NAME_RE.test(id)) return false;
+  return true;
+}
+
+export function resolveSafeInstallPath(baseDir: string, relPath: string): string {
+  const raw = String(relPath ?? '').trim();
+  if (!raw || raw.startsWith('/') || raw.startsWith('\\') || /^[A-Za-z]:/.test(raw) || raw.includes('\0')) {
+    throw new Error(`Invalid relative install path: ${relPath}`);
+  }
+  const segments = raw.split(/[\\/]+/).filter(Boolean);
+  for (const seg of segments) {
+    if (seg === '..' || seg === '.' || WINDOWS_RESERVED_NAME_RE.test(seg)) {
+      throw new Error(`Unsafe path segment in install path: ${seg}`);
+    }
+  }
+  return resolveSafePath(baseDir, raw, { allowDataSubdir: 'skills' });
+}
+
 /**
  * Install a skill from a GitHub repository
  * @param repo - Repository identifier (format: owner/repo)
@@ -363,10 +387,10 @@ export async function installSkill(
   // Trust / inspect an existing local skill without adding a new IPC channel
   if (opts.inspectOnly || opts.trustSkill) {
     const skillId = basename(repo);
-    if (!SKILL_ID_REGEX.test(skillId)) {
+    if (!isValidSkillIdentifier(skillId)) {
       return { ok: false, error: `Invalid skill ID: ${skillId}` };
     }
-    const localSkillDir = join(skillsDir, skillId);
+    const localSkillDir = resolveSafeInstallPath(skillsDir, skillId);
     if (!existsSync(localSkillDir)) {
       return { ok: false, error: `Skill directory not found: ${skillId}` };
     }
@@ -400,8 +424,8 @@ export async function installSkill(
     skillName = reponame || 'skill';
   }
 
-  // Validate skill ID format
-  if (!SKILL_ID_REGEX.test(skillId)) {
+  // Validate skill ID and name format
+  if (!isValidSkillIdentifier(skillId) || !isValidSkillIdentifier(skillName)) {
     return { ok: false, error: `Invalid skill ID: ${skillId}` };
   }
 
@@ -420,7 +444,7 @@ export async function installSkill(
   try {
     // Download each file safely
     for (const file of filesToDownload) {
-      const filePath = join(installPath, file.relativePath);
+      const filePath = resolveSafeInstallPath(installPath, file.relativePath);
       const fileDir = dirname(filePath);
 
       // Create directory structure
@@ -428,7 +452,7 @@ export async function installSkill(
 
       // Fetch file content
       const fileUrl = file.contentUrl;
-      const response = await fetch(fileUrl, {
+      const response = await safeFetch(fileUrl, {
         headers: {
           'User-Agent': 'SweeT-Office/1.0'
         }
@@ -458,7 +482,7 @@ export async function installSkill(
     }
 
     // Copy to final location
-    const finalPath = join(skillsDir, skillName);
+    const finalPath = resolveSafeInstallPath(skillsDir, skillName);
     if (existsSync(finalPath)) {
       // Remove existing
       rmSync(finalPath, { recursive: true, force: true });
@@ -513,7 +537,7 @@ function isBinaryContent(content: string): boolean {
 async function listRepoSkillFiles(repo: string, skillPath?: string): Promise<Array<{ path: string; relativePath: string; contentUrl: string }>> {
   const apiUrl = `https://api.github.com/repos/${repo}/git/trees/main?recursive=1`;
 
-  const response = await fetch(apiUrl, {
+  const response = await safeFetch(apiUrl, {
     headers: {
       'User-Agent': 'SweeT-Office/1.0',
       'Accept': 'application/vnd.github.v3+json'
@@ -565,12 +589,15 @@ async function listRepoSkillFiles(repo: string, skillPath?: string): Promise<Arr
  */
 export async function removeInstalledSkill(skillId: string, targetDir?: string): Promise<{ ok: boolean; error?: string }> {
   // Validate skill ID format
-  if (!SKILL_ID_REGEX.test(skillId)) {
+  if (!isValidSkillIdentifier(skillId)) {
     return { ok: false, error: `Invalid skill ID: ${skillId}. Must match pattern: alphanumeric with ., _, - characters, max 64 chars` };
   }
 
   const skillsDir = targetDir || join(getDataDir(), 'skills');
-  const skillPath = join(skillsDir, skillId);
+  if (!existsSync(skillsDir)) {
+    return { ok: false, error: `Skill not found: ${skillId}` };
+  }
+  const skillPath = resolveSafeInstallPath(skillsDir, skillId);
 
   // Check if skill exists
   if (!existsSync(skillPath)) {

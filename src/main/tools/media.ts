@@ -101,12 +101,13 @@ export async function stockFootage(
     const mediaType = input.type || 'video';
     const url = `https://api.pexels.com/videos/search?query=${encodeURIComponent(input.query)}&per_page=${limit}`;
 
+    const pexelsKey = getSecret('tool:pexels') ?? process.env.PEXELS_API_KEY ?? '';
     const headers: HeadersInit = {
-      'Authorization': process.env.PEXELS_API_KEY || process.env.PEXELS_API_KEY || ''
+      'Authorization': pexelsKey
     };
 
     const endpoint = mediaType === 'image'
-      ? `https://api.pexels.com/videos/search?query=${encodeURIComponent(input.query)}&per_page=${limit}`
+      ? `https://api.pexels.com/v1/search?query=${encodeURIComponent(input.query)}&per_page=${limit}`
       : url;
 
     const response = await safeFetch(endpoint, {
@@ -140,24 +141,21 @@ export async function stockFootage(
     }> = [];
 
     if (mediaType === 'image') {
-      for (const video of (data.video_results || [])) {
-        if (video.video_preview) {
-          results.push({
-            id: video.id,
-            title: video.video_tags?.map((t: any) => t?.tag)?.join(', ') || input.query,
-            url: video.url,
-            thumbnail: video.video_preview,
-            duration: video.duration
-          });
-        }
+      for (const photo of (data.photos || data.results || [])) {
+        results.push({
+          id: photo.id,
+          title: photo.alt || photo.title || input.query,
+          url: photo.url,
+          thumbnail: photo.src?.medium || photo.src?.small || photo.src?.original || photo.thumbnail || ''
+        });
       }
     } else {
-      for (const video of data.results || []) {
+      for (const video of (data.videos || data.results || [])) {
         results.push({
           id: video.id,
           title: video.title || input.query,
           url: video.url,
-          thumbnail: video.thUMBNAIL || video.thumbnail,
+          thumbnail: video.image || video.thumbnail || '',
           duration: video.duration
         });
       }
@@ -189,7 +187,7 @@ export async function kieGenerate(
       prompt: input.prompt,
       type: taskType,
       model: input.model || 'gpt-4',
-      apiKey: process.env.KIE_API_KEY || process.env.KIE_API_KEY
+      apiKey: getSecret('tool:kie') ?? process.env.KIE_API_KEY
     };
 
     const response = await safeFetch(url, {

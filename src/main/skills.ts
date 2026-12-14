@@ -206,7 +206,6 @@ export function scriptRuntime(): {
     ffprobe: existsSync(paths.ffprobePath) ? paths.ffprobePath : null,
     runtimeDir: paths.runtimeDir,
     env: {
-      ...process.env,
       NODE_PATH: paths.runtimeDir,
       PYTHONPATH: paths.runtimeDir,
       PATH: process.env.PATH ? `${extraPath}${sep}${process.env.PATH}` : extraPath,

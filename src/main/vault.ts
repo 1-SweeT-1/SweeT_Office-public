@@ -15,7 +15,13 @@ const VAULT_FILE = 'vault.json';
 export function encryptionAvailable(): boolean {
   try {
     const { safeStorage } = require('electron');
-    return typeof safeStorage.encryptString === 'function';
+    if (typeof safeStorage?.encryptString !== 'function') {
+      return false;
+    }
+    if (typeof safeStorage.isEncryptionAvailable === 'function') {
+      return Boolean(safeStorage.isEncryptionAvailable());
+    }
+    return true;
   } catch {
     return false;
   }

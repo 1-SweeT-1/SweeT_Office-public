@@ -101,16 +101,27 @@ export class Browser {
    */
   async open(url: string): Promise<void> {
     try {
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw new Error('Invalid URL');
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('Only http and https URLs are allowed');
+      }
+      const safeUrl = parsed.toString();
+
       if (!this.view) {
         await this.initializeView();
       }
 
       if (this._webContents) {
-        await this._webContents.loadURL(url);
-        this.currentUrl = url;
+        await this._webContents.loadURL(safeUrl);
+        this.currentUrl = safeUrl;
 
         // Emit navigation event
-        this.emit('navigation-changed', { url, timestamp: new Date().toISOString() });
+        this.emit('navigation-changed', { url: safeUrl, timestamp: new Date().toISOString() });
       }
     } catch (error) {
       this.send('browser-error', {

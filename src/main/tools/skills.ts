@@ -7,7 +7,7 @@ import { statSync, readFileSync, writeFileSync, mkdirSync, readdirSync, existsSy
 import { spawn } from 'child_process';
 import { ToolDefinition, ToolResult } from './types';
 import { resolveSkillsDir, resolveResourcePaths, scriptRuntime, detectScriptType, getInterpreter, missingNodeError, missingPythonError } from '../skills';
-import { sanitizeScriptEnv } from '../security';
+import { sanitizeScriptEnv, buildAllowlistedScriptEnv } from '../security';
 import { getDataDir } from '../store';
 import { resolveSafePath } from './files';
 
@@ -206,6 +206,17 @@ export function verifySkillManifest(
 
 // Tool implementations
 
+const SAFE_SKILL_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
+function resolveSkillDirSafe(skillsDir: string, skillName: string): string {
+  if (!SAFE_SKILL_NAME_RE.test(skillName) || skillName.includes('..')) {
+    throw new Error(`Invalid skill name: ${skillName}`);
+  }
+  // Ensure skillsDir itself is not inside a protected appData folder (only skills/ inside appData is allowed)
+  const safeSkillsRoot = resolveSafePath(skillsDir, '.', { allowDataSubdir: 'skills' });
+  return resolveSafePath(safeSkillsRoot, skillName, { allowDataSubdir: 'skills' });
+}
+
 export async function readSkill(
   input: { skillName: string; filePath: string },
   _workspaceDir: string,
@@ -213,7 +224,7 @@ export async function readSkill(
 ): Promise<ToolResult> {
   try {
     const skillsDir = skillsDirOverride || resolveSkillsDir({});
-    const skillPath = join(skillsDir, input.skillName);
+    const skillPath = resolveSkillDirSafe(skillsDir, input.skillName);
     const check = verifySkillManifest(skillPath, input.skillName);
     if (!check.ok) {
       return {
@@ -222,7 +233,7 @@ export async function readSkill(
         timestamp: new Date().toISOString()
       };
     }
-    const filePath = join(skillPath, input.filePath);
+    const filePath = resolveSafePath(skillPath, input.filePath, { allowDataSubdir: 'skills' });
 
     // Check if file exists
     statSync(filePath);
@@ -261,7 +272,7 @@ export async function copySkillFile(
 ): Promise<ToolResult> {
   try {
     const skillsDir = skillsDirOverride || resolveSkillsDir({});
-    const skillPath = join(skillsDir, input.skillName);
+    const skillPath = resolveSkillDirSafe(skillsDir, input.skillName);
     const check = verifySkillManifest(skillPath, input.skillName);
     if (!check.ok) {
       return {
@@ -270,7 +281,7 @@ export async function copySkillFile(
         timestamp: new Date().toISOString()
       };
     }
-    const sourceFile = join(skillPath, input.sourcePath);
+    const sourceFile = resolveSafePath(skillPath, input.sourcePath, { allowDataSubdir: 'skills' });
 
     // Check if source exists
     statSync(sourceFile);
@@ -315,7 +326,7 @@ export async function runSkillScript(
   return new Promise((resolve) => {
     try {
       const skillsDir = skillsDirOverride || resolveSkillsDir({});
-      const skillPath = join(skillsDir, input.skillName);
+      const skillPath = resolveSkillDirSafe(skillsDir, input.skillName);
       const check = verifySkillManifest(skillPath, input.skillName);
       if (!check.ok) {
         resolve({
@@ -325,7 +336,8 @@ export async function runSkillScript(
         });
         return;
       }
-      const scriptPath = join(skillPath, input.scriptName);
+      const scriptPath = resolveSafePath(skillPath, input.scriptName, { allowDataSubdir: 'skills' });
+      const safeCwd = _workspaceDir ? resolveSafePath(_workspaceDir, '.', { allowDataSubdir: 'workspace' }) : skillPath;
 
       // Check if script exists
       statSync(scriptPath);
@@ -362,14 +374,14 @@ export async function runSkillScript(
       }
       const timeoutMs = input.timeout || SKILL_SCRIPT_TIMEOUT_MS;
 
-      // Build spawn options with sanitized environment
+      // Build spawn options with explicit allowlisted environment
       const spawnOptions = {
-        cwd: skillPath,
-        env: {
-          ...process.env,
-          ...sanitizeScriptEnv(runtime.env),
-          ...(input.env ? sanitizeScriptEnv(input.env) : {})
-        },
+        cwd: safeCwd,
+        env: buildAllowlistedScriptEnv(
+          process.env,
+          sanitizeScriptEnv(runtime.env),
+          input.env ? sanitizeScriptEnv(input.env) : undefined
+        ),
         stdio: ['pipe', 'pipe', 'pipe'] as const,
         windowsHide: true
       };
