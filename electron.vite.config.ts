@@ -47,7 +47,7 @@ export default defineConfig({
     build: {
       entry: 'src/renderer/index.html',
       outDir: 'out/renderer',
-      sourcemap: true,
+      sourcemap: false,
     },
   },
 });

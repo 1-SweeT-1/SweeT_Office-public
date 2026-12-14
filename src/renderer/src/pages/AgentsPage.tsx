@@ -193,16 +193,12 @@ const AgentsPage: React.FC = () => {
   const handleProposeCompany = async () => {
     if (typeof window?.api?.proposeCompany !== 'undefined') {
       try {
-        const result = await window.api.proposeCompany({
+        await window.api.proposeCompany({
           companyName: formData.companyName || '',
           domain: formData.domain || '',
           description: formData.description || '',
           numTeams: formData.numTeams || 3,
         });
-
-        if (result.ok && result.value) {
-          console.log('Proposal created:', result.value);
-        }
         setShowFounderModal(false);
         setFormData({});
       } catch (e) {
@@ -583,7 +579,17 @@ const AgentsPage: React.FC = () => {
                       <span className="badge">{d.icon || 'sparkles'}</span>
                     </div>
                     <span className="small muted">
-                      {count} {lang === 'ar' ? 'وكلاء' : 'agents'}
+                      {lang === 'ar'
+                        ? count === 0
+                          ? 'لا يوجد وكلاء'
+                          : count === 1
+                            ? 'وكيل واحد'
+                            : count === 2
+                              ? 'وكيلان'
+                              : count <= 10
+                                ? `${count} وكلاء`
+                                : `${count} وكيل`
+                        : `${count} ${count === 1 ? 'agent' : 'agents'}`}
                     </span>
                     <div className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
                       <button

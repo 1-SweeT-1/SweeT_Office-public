@@ -216,7 +216,7 @@ function createWindow(): BrowserWindow {
           webPreferences.sandbox === true &&
           webPreferences.nodeIntegration === false &&
           domCheck.csp.includes("default-src 'none'") &&
-          domCheck.invokeCount === 50 &&
+          domCheck.invokeCount === 51 && // 50 CHANNELS + isRunActive
           domCheck.subscriptionCount === 4;
         const payload = { ok, webPreferences, ...domCheck, consoleErrors: errors };
         if (process.env.SWEET_TEST_HOOKS === '1') {
@@ -286,7 +286,7 @@ function createWindow(): BrowserWindow {
             entityId: 'kie_upload',
             runId: 'shot-run',
             reason: 'Fresh approval required to upload workspace file to Kie.ai',
-            details: { path: 'assets/hero.png', size: 245760, host: 'kieai.redpandaai.co' },
+            details: { path: 'assets/hero.png', size: 245760, host: 'api.kie.ai' },
             createdAt: new Date().toISOString(),
             expiresAt: new Date(Date.now() + 600000).toISOString(),
           });
@@ -1015,11 +1015,14 @@ handle('chooseSkillsDir', async () => {
 handle('openExternal', async (_event, rawUrl: string) => {
   try {
     const u = new URL(rawUrl);
-    if (u.protocol === 'https:' || u.protocol === 'http:') {
+    if (u.protocol === 'https:' || u.protocol === 'http:' || u.protocol === 'mailto:') {
       await shell.openExternal(u.toString());
+      return { ok: true, value: true };
     }
-  } catch {}
-  return { ok: true, value: true };
+    return { ok: false, error: `Unsupported URL protocol: ${u.protocol}` };
+  } catch {
+    return { ok: false, error: 'Invalid URL' };
+  }
 });
 
 // Starwire handlers

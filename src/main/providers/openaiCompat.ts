@@ -299,33 +299,52 @@ export function createConversation(opts: {
       };
 
       try {
-        let response: Response;
-        try {
-          response = await fetch(`${baseUrl}/chat/completions`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(requestBody),
-            signal: reqController.signal,
-          });
-        } catch (err) {
-          if (cancelledByCaller) throw new Error('Run cancelled');
-          throw classifyProviderError(
-            err,
-            undefined,
-            null,
-            baseUrl,
-            Math.round((timeoutPhase === 'idle' ? idleTimeoutMs : firstTokenTimeoutMs) / 1000),
-            timeoutPhase || 'first_token'
-          );
-        }
+        const MAX_TRANSIENT_RETRIES = 2;
+        let response!: Response;
+        for (let attempt = 0; attempt <= MAX_TRANSIENT_RETRIES; attempt++) {
+          try {
+            response = await fetch(`${baseUrl}/chat/completions`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify(requestBody),
+              signal: reqController.signal,
+            });
+          } catch (err) {
+            if (cancelledByCaller) throw new Error('Run cancelled');
+            throw classifyProviderError(
+              err,
+              undefined,
+              null,
+              baseUrl,
+              Math.round((timeoutPhase === 'idle' ? idleTimeoutMs : firstTokenTimeoutMs) / 1000),
+              timeoutPhase || 'first_token'
+            );
+          }
 
-        if (!response.ok) {
-          throw classifyProviderError(
-            null,
-            response.status,
-            response.headers.get('retry-after'),
-            baseUrl
-          );
+          if (!response.ok) {
+            if ((response.status === 502 || response.status === 503) && attempt < MAX_TRANSIENT_RETRIES) {
+              const delayMs = 500 * (attempt + 1);
+              await new Promise<void>((resolve, reject) => {
+                const t = setTimeout(resolve, delayMs);
+                reqController.signal.addEventListener(
+                  'abort',
+                  () => {
+                    clearTimeout(t);
+                    reject(new Error('Run cancelled'));
+                  },
+                  { once: true }
+                );
+              });
+              continue;
+            }
+            throw classifyProviderError(
+              null,
+              response.status,
+              response.headers.get('retry-after'),
+              baseUrl
+            );
+          }
+          break;
         }
 
         if (stream && response.body) {

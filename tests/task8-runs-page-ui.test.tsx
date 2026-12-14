@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import RunsPage from '../src/renderer/src/pages/RunsPage';
 import { useAppStore } from '../src/renderer/src/store/appStore';
 import { useRunStore } from '../src/renderer/src/store/runStore';
@@ -40,8 +40,9 @@ describe('RunsPage UI: filter empty state, detail panel visibility, title header
     });
   });
 
-  it('1. shows filter-specific empty message when filter matches no runs, and "start from HQ" only when runHistory is empty', () => {
+  it('1. shows filter-specific empty message when filter matches no runs, and "start from HQ" only when runHistory is empty', async () => {
     render(React.createElement(RunsPage));
+    await act(async () => {});
 
     // Switch to "مكتمل" (completed) -> 0 matches while 1 failed run exists
     fireEvent.click(screen.getByRole('button', { name: 'مكتمل' }));
@@ -49,16 +50,20 @@ describe('RunsPage UI: filter empty state, detail panel visibility, title header
     expect(screen.getByText('لا توجد مهام مطابقة للتصفية')).toBeTruthy();
 
     // When runHistory is truly empty -> shows "ابدأ من المقر"
-    useRunStore.setState({ runHistory: [] });
+    act(() => {
+      useRunStore.setState({ runHistory: [] });
+    });
     fireEvent.click(screen.getByRole('button', { name: 'الكل' }));
     expect(screen.getByText(/ابدأ من المقر/)).toBeTruthy();
   });
 
-  it('2 & 3. hides detail panel when selected run is filtered out, and shows run title + secondary id in detail header', () => {
+  it('2 & 3. hides detail panel when selected run is filtered out, and shows run title + secondary id in detail header', async () => {
     const { container } = render(React.createElement(RunsPage));
+    await act(async () => {});
 
     // Select the failed run card
     fireEvent.click(screen.getByText('Build landing page hero'));
+    await act(async () => {});
     const detailHead = container.querySelector('.run-head');
     expect(detailHead).toBeTruthy();
     expect(detailHead!.textContent).toContain('Build landing page hero');
@@ -73,8 +78,9 @@ describe('RunsPage UI: filter empty state, detail panel visibility, title header
     expect(container.querySelector('.run-head')).toBeTruthy();
   });
 
-  it('4. formats date/time with Intl.DateTimeFormat for active locale inside a dir-correct isolated element', () => {
+  it('4. formats date/time with Intl.DateTimeFormat for active locale inside a dir-correct isolated element', async () => {
     const { container } = render(React.createElement(RunsPage));
+    await act(async () => {});
     const timeEl = container.querySelector('time');
     expect(timeEl).toBeTruthy();
     expect(timeEl!.getAttribute('dir')).toBe('rtl');

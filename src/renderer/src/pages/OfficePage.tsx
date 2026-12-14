@@ -16,8 +16,11 @@ import { useAppStore } from '../store/appStore';
 import { useRunStore } from '../store/runStore';
 import { getRunTitle, translateStatus } from '../../../shared/runtime-status';
 import MarkdownView from '../components/MarkdownView';
-import { Office3DModal } from '../components/Office3DModal';
 import { RunMode } from '@shared/types';
+
+const Office3DModal = React.lazy(() =>
+  import('../components/Office3DModal').then((m) => ({ default: m.Office3DModal }))
+);
 
 const MODES: Array<{
   id: RunMode;
@@ -484,25 +487,29 @@ const OfficePage: React.FC = () => {
         </div>
       </div>
 
-      <Office3DModal
-        open={brainOpen}
-        onClose={() => setBrainOpen(false)}
-        isRunning={isRunning}
-        lang={lang}
-        agents={agents.map((a) => ({
-          id: a.id,
-          name:
-            typeof a.name === 'string'
-              ? a.name
-              : (a.name as { ar?: string; en?: string })?.[lang] ||
-                (a.name as { ar?: string; en?: string })?.ar ||
-                a.id,
-          active: Boolean(
-            isRunning &&
-              activeRun?.steps?.some((s) => s.agentId === a.id && s.status === 'running')
-          ),
-        }))}
-      />
+      {brainOpen && (
+        <React.Suspense fallback={null}>
+          <Office3DModal
+            open={brainOpen}
+            onClose={() => setBrainOpen(false)}
+            isRunning={isRunning}
+            lang={lang}
+            agents={agents.map((a) => ({
+              id: a.id,
+              name:
+                typeof a.name === 'string'
+                  ? a.name
+                  : (a.name as { ar?: string; en?: string })?.[lang] ||
+                    (a.name as { ar?: string; en?: string })?.ar ||
+                    a.id,
+              active: Boolean(
+                isRunning &&
+                  activeRun?.steps?.some((s) => s.agentId === a.id && s.status === 'running')
+              ),
+            }))}
+          />
+        </React.Suspense>
+      )}
       </div>
     </div>
   );
