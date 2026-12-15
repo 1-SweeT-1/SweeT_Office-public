@@ -589,7 +589,14 @@ const OfficePage: React.FC = () => {
             <button
               type="button"
               className="btn ghost sm"
-              onClick={() => window.api?.openWorkspace?.(activeCompany?.id || 'main')}
+              onClick={() => {
+                const cid = activeCompany?.id || 'main';
+                const allFiles = (activeRun?.steps || []).flatMap((st: any) => Array.isArray(st.verifiedFiles) ? st.verifiedFiles : []);
+                const lastPath = allFiles.length ? String(allFiles[allFiles.length - 1]?.path || '').replace(/\\/g, '/') : '';
+                const dir = lastPath.includes('/') ? lastPath.slice(0, lastPath.lastIndexOf('/')) : '';
+                if (dir && window.api?.openWorkspaceFile) window.api.openWorkspaceFile({ companyId: cid, relPath: dir });
+                else window.api?.openWorkspace?.(cid);
+              }}
               title={isAr ? 'فتح مجلد العمل والمخرجات' : 'Open Workspace Folder'}
               style={{ fontSize: 11.5, whiteSpace: 'nowrap' }}
             >
@@ -1364,7 +1371,12 @@ const OfficePage: React.FC = () => {
                                           className="btn ghost sm"
                                           style={{ padding: '3px 7px', fontSize: 11, gap: 4, whiteSpace: 'nowrap' }}
                                           title={isAr ? 'فتح مجلد المشروع' : 'Open workspace folder'}
-                                          onClick={() => window.api?.openWorkspace?.(activeCompany.id)}
+                                          onClick={() => {
+                                            const p = shown[0]?.path?.replace(/\\/g, '/') || '';
+                                            const dir = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+                                            if (dir && window.api?.openWorkspaceFile) window.api.openWorkspaceFile({ companyId: activeCompany.id, relPath: dir });
+                                            else window.api?.openWorkspace?.(activeCompany.id);
+                                          }}
                                         >
                                           <FolderOpen size={12} />
                                           <span>{isAr ? 'المجلد' : 'Folder'}</span>

@@ -1559,9 +1559,15 @@ export async function executeToolCall(
       case 'list_files':
         toolResult = await listFiles(args as { path: string }, workspaceDir);
         break;
-      case 'read_file':
+      case 'read_file': {
+        const readPath = String((args as { path?: string }).path || '');
+        if (/\.(mp4|mkv|avi|mov|webm|mp3|wav|ogg|m4a|png|jpe?g|gif|webp|bmp|ico|pdf|zip|7z|rar|tar|gz|exe|dll|woff2?|ttf|otf)$/i.test(readPath)) {
+          toolResult = { success: false, error: `Binary/media file (${readPath}) cannot be read as text with read_file. Use view_image for images or run_command for video/audio metadata.`, timestamp: new Date().toISOString() };
+          break;
+        }
         toolResult = await readFile(args as { path: string; encoding?: string }, workspaceDir);
         break;
+      }
       case 'write_file':
         toolResult = await writeFile(
           args as { path: string; content: string; createDirs?: boolean },
