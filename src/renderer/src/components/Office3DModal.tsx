@@ -1,11 +1,30 @@
-import React, { useEffect, useRef, useState } from 'react';
-import * as THREE from 'three';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, X } from 'lucide-react';
+import type { AgentAppearance, RunMode } from '@shared/types';
+import floorplanUrl from '../assets/office-floorplan.jpg';
+import {
+  WORLD_W,
+  WORLD_H,
+  SpriteDirection,
+  findOfficePath,
+  getAgentSeat,
+  getMeetingSeat,
+} from './officePathfinding';
+import {
+  drawDirectionalPixelSprite,
+  resolveAgentAppearance,
+  resolveWalkDirection,
+} from './characterSprites';
 
 export interface Office3DAgent {
   id: string;
   name: string;
   active?: boolean;
+  awaiting?: boolean;
+  color?: string;
+  statusLabel?: string;
+  speechSnippet?: string;
+  appearance?: AgentAppearance;
 }
 
 interface Office3DModalProps {
@@ -14,19 +33,28 @@ interface Office3DModalProps {
   agents: Office3DAgent[];
   isRunning: boolean;
   lang: 'ar' | 'en';
+  embedded?: boolean;
+  hideHeader?: boolean;
+  fitMode?: 'fit' | 'fill';
+  selectedAgentId?: string;
+  onSelectAgent?: (agentId: string) => void;
+  mode?: RunMode;
+  activePrompt?: string;
+  totalTokens?: number;
 }
 
-const SHIRT_COLORS = [0x38bdf8, 0x34d399, 0xa78bfa, 0xfbbf24, 0xf472b6, 0x60a5fa];
-const SKIN_COLORS = [0xf1c27d, 0xe0ac69, 0xc68642, 0xffdbac];
-
-const DESK_SLOTS: Array<[number, number]> = [
-  [-1.3, 1.0],
-  [1.2, 1.3],
-  [0.2, -1.2],
-  [-2.1, -1.0],
-  [2.1, -0.5],
-  [0.0, 2.3],
-];
+interface AgentSimState {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  dir: SpriteDirection;
+  walkPhase: number;
+  waypoints: Array<{ x: number; y: number }>;
+  destKey: string;
+  blinkUntil: number;
+  nextBlink: number;
+}
 
 export const Office3DModal: React.FC<Office3DModalProps> = ({
   open,
@@ -34,516 +62,517 @@ export const Office3DModal: React.FC<Office3DModalProps> = ({
   agents,
   isRunning,
   lang,
+  embedded = false,
+  hideHeader = false,
+  fitMode = 'fit',
+  selectedAgentId,
+  onSelectAgent,
+  mode = 'chat',
+  activePrompt = '',
+  totalTokens = 0,
 }) => {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const labelLayerRef = useRef<HTMLDivElement | null>(null);
-  const [webglError, setWebglError] = useState(false);
-
   const isAr = lang === 'ar';
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const floorImgRef = useRef<HTMLImageElement | null>(null);
+  const simRef = useRef<Map<string, AgentSimState>>(new Map());
+  const spriteImgCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const viewMetricsRef = useRef({ cw: 640, ch: 360, scale: 0.64, ox: 0, oy: 0 });
+  const [labelRects, setLabelRects] = useState<Array<{ id: string; leftPct: number; topPct: number }>>([]);
 
-  const displayAgents: Office3DAgent[] =
-    agents.length > 0
-      ? agents.slice(0, 6)
-      : [
-          { id: 'mgr', name: isAr ? 'المدير' : 'Manager' },
-          { id: 'exec', name: isAr ? 'المنفّذ العام' : 'Lead Executor' },
-          { id: 'rev', name: isAr ? 'المراجع' : 'Reviewer' },
-        ];
+  const propsRef = useRef({ agents, isRunning, selectedAgentId, mode, isAr, activePrompt, totalTokens, fitMode });
+  propsRef.current = { agents, isRunning, selectedAgentId, mode, isAr, activePrompt, totalTokens, fitMode };
+
+  const displayAgents = useMemo(() => {
+    if (agents.length > 0) return agents;
+    return [
+      { id: 'assistant', name: isAr ? 'المساعد العام' : 'Assistant' },
+      { id: 'ceo', name: isAr ? 'المدير التنفيذي' : 'CEO' },
+    ] as Office3DAgent[];
+  }, [agents, isAr]);
+
+  const activeCount = agents.filter((a) => a.active).length;
+  const awaitingCount = agents.filter((a) => a.awaiting).length;
+  const teamMeeting = isRunning && (mode === 'company' || mode === 'council' || mode === 'chain');
+
+  // Preload static pixel-art office floorplan once
+  useEffect(() => {
+    if (typeof Image === 'undefined') return;
+    const img = new Image();
+    img.src = floorplanUrl;
+    floorImgRef.current = img;
+  }, []);
+
+  // Recompute fallback pill percentage coords whenever roster changes (covers jsdom tests too)
+  useEffect(() => {
+    const { cw, ch, scale, ox, oy } = viewMetricsRef.current;
+    const next = displayAgents.map((ag, idx) => {
+      const seat = teamMeeting ? getMeetingSeat(idx) : getAgentSeat(idx);
+      const cur = simRef.current.get(ag.id);
+      const px = cur ? cur.x : seat.x;
+      const py = cur ? cur.y : seat.y;
+      const vx = ox + px * scale;
+      const vy = oy + py * scale;
+      return {
+        id: ag.id,
+        leftPct: Math.max(4, Math.min(96, (vx / Math.max(1, cw)) * 100)),
+        topPct: Math.max(6, Math.min(94, (vy / Math.max(1, ch)) * 100)),
+      };
+    });
+    setLabelRects(next);
+  }, [displayAgents, teamMeeting]);
 
   useEffect(() => {
     if (!open) return;
-    const host = hostRef.current;
-    const labelLayer = labelLayerRef.current;
-    if (!host || !labelLayer) return;
-
-    let renderer: THREE.WebGLRenderer;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let ctx: CanvasRenderingContext2D | null = null;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+      ctx = canvas.getContext('2d');
     } catch {
-      setWebglError(true);
-      return;
+      ctx = null;
     }
+    if (!ctx) return;
 
-    setWebglError(false);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.setClearColor(0x000000, 0);
-    host.innerHTML = '';
-    host.appendChild(renderer.domElement);
+    let rafId = 0;
+    let lastTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let labelTick = 0;
 
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(32, 1, 0.5, 100);
-
-    // Lighting
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x3f3126, 1.35);
-    scene.add(hemi);
-
-    const dirLight = new THREE.DirectionalLight(0xfff1d6, 1.15);
-    dirLight.position.set(5, 9, 6);
-    dirLight.castShadow = true;
-    dirLight.shadow.mapSize.set(1024, 1024);
-    dirLight.shadow.bias = -0.001;
-    scene.add(dirLight);
-
-    // Floor base
-    const roomGroup = new THREE.Group();
-    scene.add(roomGroup);
-
-    const floorMat = new THREE.MeshStandardMaterial({ color: 0x5c4738, roughness: 0.78 });
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.22, 6.4), floorMat);
-    floor.position.set(0, -0.11, 0);
-    floor.receiveShadow = true;
-    roomGroup.add(floor);
-
-    // Trim around floor
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x453428, roughness: 0.85 });
-    const trim = new THREE.Mesh(new THREE.BoxGeometry(7.36, 0.14, 6.56), trimMat);
-    trim.position.set(0, -0.17, 0);
-    roomGroup.add(trim);
-
-    // Back wall (slatted wood on left) & window wall on back-right
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x3b4048, roughness: 0.85 });
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.7, 6.4), wallMat);
-    leftWall.position.set(-3.51, 1.35, 0);
-    leftWall.receiveShadow = true;
-    roomGroup.add(leftWall);
-
-    const slatMat = new THREE.MeshStandardMaterial({ color: 0x6f5139, roughness: 0.7 });
-    for (let z = -3.0; z <= 3.0; z += 0.24) {
-      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.55, 0.12), slatMat);
-      slat.position.set(-3.39, 1.28, z);
-      slat.castShadow = true;
-      slat.receiveShadow = true;
-      roomGroup.add(slat);
-    }
-
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.7, 0.18), wallMat);
-    backWall.position.set(0, 1.35, -3.11);
-    backWall.receiveShadow = true;
-    roomGroup.add(backWall);
-
-    // Night windows
-    const glassMat = new THREE.MeshStandardMaterial({
-      color: 0x22354f,
-      emissive: 0x16253b,
-      emissiveIntensity: 0.9,
-      roughness: 0.2,
-    });
-    for (const wx of [-1.2, 1.4]) {
-      const win = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.35), glassMat);
-      win.position.set(wx, 1.65, -3.0);
-      roomGroup.add(win);
-    }
-
-    // Bookshelf against left wall
-    const shelfMat = new THREE.MeshStandardMaterial({ color: 0x5c422f, roughness: 0.75 });
-    const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.48, 1.05, 1.9), shelfMat);
-    shelf.position.set(-3.08, 0.53, -1.2);
-    shelf.castShadow = true;
-    shelf.receiveShadow = true;
-    roomGroup.add(shelf);
-
-    const bookColors = [0xdc2626, 0x2563eb, 0x16a34a, 0xd97706, 0x9333ea];
-    for (let i = 0; i < 8; i++) {
-      const book = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.3, 0.1),
-        new THREE.MeshStandardMaterial({ color: bookColors[i % bookColors.length], roughness: 0.6 })
-      );
-      book.position.set(-3.06, 1.2, -1.85 + i * 0.16);
-      book.castShadow = true;
-      roomGroup.add(book);
-    }
-
-    // Round meeting table + stool
-    const tableTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.75, 0.75, 0.08, 24),
-      new THREE.MeshStandardMaterial({ color: 0x735640, roughness: 0.65 })
-    );
-    tableTop.position.set(2.0, 0.72, -1.35);
-    tableTop.castShadow = true;
-    roomGroup.add(tableTop);
-
-    const tableLeg = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.12, 0.7, 12),
-      new THREE.MeshStandardMaterial({ color: 0x2d323b })
-    );
-    tableLeg.position.set(2.0, 0.35, -1.35);
-    roomGroup.add(tableLeg);
-
-    const stool = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.24, 0.42, 16),
-      new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.8 })
-    );
-    stool.position.set(2.6, 0.21, -0.7);
-    stool.castShadow = true;
-    roomGroup.add(stool);
-
-    // Floor lamps with warm glow
-    const createFloorLamp = (x: number, z: number) => {
-      const pole = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.03, 0.04, 1.75, 8),
-        new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.5 })
-      );
-      pole.position.set(x, 0.88, z);
-      roomGroup.add(pole);
-
-      const shade = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.22, 0.3, 14),
-        new THREE.MeshStandardMaterial({
-          color: 0xfef3c7,
-          emissive: 0xfde68a,
-          emissiveIntensity: 0.95,
-        })
-      );
-      shade.position.set(x, 1.78, z);
-      roomGroup.add(shade);
-
-      const light = new THREE.PointLight(0xffd99a, 2.2, 6.5);
-      light.position.set(x, 1.7, z);
-      roomGroup.add(light);
+    const getCustomSpriteImg = (url?: string): HTMLImageElement | null => {
+      if (!url || typeof Image === 'undefined') return null;
+      let cached = spriteImgCacheRef.current.get(url);
+      if (!cached) {
+        cached = new Image();
+        cached.src = url;
+        spriteImgCacheRef.current.set(url, cached);
+      }
+      return cached.complete && cached.naturalWidth > 0 ? cached : null;
     };
-    createFloorLamp(-2.85, 2.35);
-    createFloorLamp(2.85, -2.35);
 
-    // Potted low-poly plants
-    const createPlant = (x: number, z: number) => {
-      const pot = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.22, 0.17, 0.34, 12),
-        new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.8 })
-      );
-      pot.position.set(x, 0.17, z);
-      pot.castShadow = true;
-      roomGroup.add(pot);
+    const frame = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      const t = now / 1000;
 
-      const foliageMat = new THREE.MeshStandardMaterial({
-        color: 0x4ade80,
-        roughness: 0.75,
-        flatShading: true,
-      });
-      const leaf1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), foliageMat);
-      leaf1.position.set(x, 0.62, z);
-      leaf1.castShadow = true;
-      roomGroup.add(leaf1);
+      const {
+        agents: curAgents,
+        isRunning: running,
+        selectedAgentId: selId,
+        mode: curMode,
+        activePrompt: curPrompt,
+        totalTokens: curTokens,
+      } = propsRef.current;
+      const roster =
+        curAgents.length > 0
+          ? curAgents
+          : [{ id: 'assistant', name: propsRef.current.isAr ? 'المساعد العام' : 'Assistant' }];
 
-      const leaf2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), foliageMat);
-      leaf2.position.set(x + 0.15, 0.9, z - 0.08);
-      leaf2.castShadow = true;
-      roomGroup.add(leaf2);
-    };
-    createPlant(2.3, 2.25);
-    createPlant(-2.3, -2.35);
-
-    // Desks + Agents
-    const actorHeads: Array<{
-      id: string;
-      name: string;
-      group: THREE.Group;
-      baseY: number;
-      phase: number;
-      active: boolean;
-    }> = [];
-
-    const rugMat = new THREE.MeshStandardMaterial({ color: 0x313640, roughness: 0.95 });
-    const deskMat = new THREE.MeshStandardMaterial({ color: 0x4b4e57, roughness: 0.65 });
-    const laptopMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4 });
-    const screenMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.28,
-    });
-    const redLampMat = new THREE.MeshStandardMaterial({
-      color: 0xef4444,
-      emissive: 0xdc2626,
-      emissiveIntensity: 0.4,
-    });
-
-    displayAgents.forEach((ag, idx) => {
-      const [dx, dz] = DESK_SLOTS[idx % DESK_SLOTS.length];
-
-      // Rug
-      const rug = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.02, 1.5), rugMat);
-      rug.position.set(dx, 0.01, dz);
-      rug.receiveShadow = true;
-      roomGroup.add(rug);
-
-      // Desk
-      const desk = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.08, 0.72), deskMat);
-      desk.position.set(dx, 0.68, dz + 0.15);
-      desk.castShadow = true;
-      desk.receiveShadow = true;
-      roomGroup.add(desk);
-
-      for (const lx of [-0.56, 0.56]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.68, 0.6), deskMat);
-        leg.position.set(dx + lx, 0.34, dz + 0.15);
-        leg.castShadow = true;
-        roomGroup.add(leg);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cw = Math.max(320, Math.round(canvas.clientWidth || 720));
+      const ch = Math.max(220, Math.round(canvas.clientHeight || 420));
+      if (canvas.width !== cw * dpr || canvas.height !== ch * dpr) {
+        canvas.width = cw * dpr;
+        canvas.height = ch * dpr;
       }
 
-      // Laptop
-      const laptopBase = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 0.28), laptopMat);
-      laptopBase.position.set(dx, 0.73, dz + 0.12);
-      roomGroup.add(laptopBase);
+      const scale =
+        propsRef.current.fitMode === 'fill'
+          ? Math.max(cw / WORLD_W, ch / WORLD_H)
+          : Math.min(cw / WORLD_W, ch / WORLD_H);
+      const ox = (cw - WORLD_W * scale) / 2;
+      const oy = (ch - WORLD_H * scale) / 2;
+      viewMetricsRef.current = { cw, ch, scale, ox, oy };
 
-      const laptopScreen = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.02), screenMat);
-      laptopScreen.position.set(dx, 0.87, dz + 0.25);
-      laptopScreen.rotation.x = -0.22;
-      roomGroup.add(laptopScreen);
+      ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx!.fillStyle = '#0c0e14';
+      ctx!.fillRect(0, 0, cw, ch);
 
-      // Small red desk lamp
-      const miniLamp = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.14, 10), redLampMat);
-      miniLamp.position.set(dx + 0.45, 0.85, dz + 0.1);
-      roomGroup.add(miniLamp);
+      ctx!.save();
+      ctx!.translate(ox, oy);
+      ctx!.scale(scale, scale);
 
-      // Character seated behind desk
-      const charGroup = new THREE.Group();
-      charGroup.position.set(dx, 0, dz - 0.32);
-      roomGroup.add(charGroup);
+      // 1. Pixel-art floorplan backdrop
+      const floorImg = floorImgRef.current;
+      if (floorImg && floorImg.complete && floorImg.naturalWidth > 0) {
+        ctx!.drawImage(floorImg, 0, 0, WORLD_W, WORLD_H);
+      } else {
+        ctx!.fillStyle = '#141720';
+        ctx!.fillRect(0, 0, WORLD_W, WORLD_H);
+      }
 
-      const torso = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.22, 0.52, 16),
-        new THREE.MeshStandardMaterial({
-          color: SHIRT_COLORS[idx % SHIRT_COLORS.length],
-          roughness: 0.7,
-        })
-      );
-      torso.position.y = 0.64;
-      torso.castShadow = true;
-      charGroup.add(torso);
+      // 2. Wall Telemetry TV Bezel Overlay (centered in top Engineering monitor bezel)
+      ctx!.save();
+      const tx = 456;
+      const ty = 58;
+      const tw = 88;
+      const th = 42;
+      ctx!.fillStyle = awaitingCount > 0 ? 'rgba(245, 158, 11, 0.16)' : running ? 'rgba(94, 106, 210, 0.18)' : 'rgba(10, 13, 20, 0.45)';
+      ctx!.fillRect(tx, ty, tw, th);
+      if (running) {
+        for (let i = 0; i < 8; i++) {
+          const bh = 4 + Math.abs(Math.sin(t * 5 + i * 0.7)) * 18;
+          ctx!.fillStyle = awaitingCount > 0 ? '#fbbf24' : '#34d399';
+          ctx!.fillRect(tx + 10 + i * 9, ty + th - 6 - bh, 5, bh);
+        }
+      }
+      if (curPrompt || curTokens > 0) {
+        const bannerText = [
+          curPrompt ? (curPrompt.length > 26 ? `${curPrompt.slice(0, 26)}…` : curPrompt) : '',
+          curTokens > 0 ? `${curTokens.toLocaleString()} tok` : '',
+        ]
+          .filter(Boolean)
+          .join(' • ');
+        ctx!.font = '600 9.5px Segoe UI, sans-serif';
+        const bw = Math.min(280, Math.max(110, ctx!.measureText(bannerText).width + 20));
+        ctx!.beginPath();
+        ctx!.roundRect(500 - bw / 2, 12, bw, 18, 6);
+        ctx!.fillStyle = 'rgba(11, 13, 18, 0.85)';
+        ctx!.fill();
+        ctx!.strokeStyle = 'rgba(94, 106, 210, 0.45)';
+        ctx!.lineWidth = 1;
+        ctx!.stroke();
+        ctx!.fillStyle = '#e5e7eb';
+        ctx!.textAlign = 'center';
+        ctx!.fillText(bannerText, 500, 24);
+      }
+      ctx!.restore();
 
-      const head = new THREE.Mesh(
-        new THREE.SphereGeometry(0.19, 18, 18),
-        new THREE.MeshStandardMaterial({
-          color: SKIN_COLORS[idx % SKIN_COLORS.length],
-          roughness: 0.65,
-        })
-      );
-      head.position.y = 1.07;
-      head.castShadow = true;
-      charGroup.add(head);
+      const inTeamMeeting = running && (curMode === 'company' || curMode === 'council' || curMode === 'chain');
 
-      const hair = new THREE.Mesh(
-        new THREE.SphereGeometry(0.198, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
-        new THREE.MeshStandardMaterial({ color: idx === 1 ? 0x9ca3af : 0x1f2937, roughness: 0.8 })
-      );
-      hair.position.y = 1.09;
-      charGroup.add(hair);
+      // 3. Update grounded A* physics & render overflow pads
+      roster.forEach((ag, idx) => {
+        const homeSeat = getAgentSeat(idx);
+        const destSeat = inTeamMeeting && (ag.active || curMode === 'company') ? getMeetingSeat(idx) : homeSeat;
 
-      actorHeads.push({
-        id: ag.id,
-        name: ag.name,
-        group: charGroup,
-        baseY: 0,
-        phase: idx * 1.4,
-        active: Boolean(ag.active || isRunning),
-      });
-    });
+        if (homeSeat.overflow) {
+          ctx!.fillStyle = 'rgba(28, 33, 45, 0.9)';
+          ctx!.beginPath();
+          ctx!.roundRect(homeSeat.x - 18, homeSeat.y - 22, 36, 12, 3);
+          ctx!.fill();
+          ctx!.fillStyle = ag.active ? '#34d399' : '#38bdf8';
+          ctx!.fillRect(homeSeat.x - 10, homeSeat.y - 20, 20, 5);
+        }
 
-    // Floating HTML labels
-    labelLayer.innerHTML = '';
-    const labelEls = actorHeads.map(a => {
-      const el = document.createElement('div');
-      el.textContent = a.name;
-      el.style.cssText = [
-        'position:absolute',
-        'transform:translate(-50%,-100%)',
-        'padding:2px 8px',
-        'border-radius:999px',
-        'font-size:11px',
-        'font-weight:600',
-        'background:rgba(15,23,42,0.86)',
-        'color:#f1f5f9',
-        'border:1px solid rgba(255,255,255,0.12)',
-        'white-space:nowrap',
-        'pointer-events:none',
-      ].join(';');
-      labelLayer.appendChild(el);
-      return el;
-    });
+        let st = simRef.current.get(ag.id);
+        if (!st) {
+          st = {
+            x: homeSeat.x,
+            y: homeSeat.y,
+            vx: 0,
+            vy: 0,
+            dir: homeSeat.dir,
+            walkPhase: 0,
+            waypoints: [],
+            destKey: `${homeSeat.x},${homeSeat.y}`,
+            blinkUntil: 0,
+            nextBlink: 2.2 + (idx % 5) * 0.9,
+          };
+          simRef.current.set(ag.id, st);
+        }
 
-    // Camera orbit controls
-    let yaw = 0.62;
-    let pitch = 0.54;
-    let dist = 12.2;
-    let dragging = false;
-    let lastX = 0;
-    let lastY = 0;
+        if (t >= st.nextBlink) {
+          st.blinkUntil = t + 0.14;
+          st.nextBlink = t + 3.4 + (idx % 4) * 1.1;
+        }
 
-    const onPointerDown = (e: PointerEvent) => {
-      dragging = true;
-      lastX = e.clientX;
-      lastY = e.clientY;
-    };
-    const onPointerMove = (e: PointerEvent) => {
-      if (!dragging) return;
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      yaw = Math.max(-0.6, Math.min(1.5, yaw - dx * 0.008));
-      pitch = Math.max(0.25, Math.min(1.15, pitch + dy * 0.006));
-    };
-    const onPointerUp = () => {
-      dragging = false;
-    };
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      dist = Math.max(7.5, Math.min(19, dist + e.deltaY * 0.008));
-    };
+        const dk = `${destSeat.x},${destSeat.y}`;
+        if (st.destKey !== dk) {
+          st.destKey = dk;
+          st.waypoints = findOfficePath({ x: st.x, y: st.y }, destSeat);
+        }
 
-    const dom = renderer.domElement;
-    dom.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
-    dom.addEventListener('wheel', onWheel, { passive: false });
-
-    const resize = () => {
-      const w = host.clientWidth || 760;
-      const h = host.clientHeight || 460;
-      renderer.setSize(w, h, false);
-      camera.aspect = w / Math.max(1, h);
-      camera.updateProjectionMatrix();
-    };
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(host);
-
-    let raf = 0;
-    const projVec = new THREE.Vector3();
-    const start = performance.now();
-
-    const animate = () => {
-      const t = (performance.now() - start) * 0.001;
-      const cx = Math.sin(yaw) * Math.cos(pitch) * dist;
-      const cy = Math.sin(pitch) * dist + 0.6;
-      const cz = Math.cos(yaw) * Math.cos(pitch) * dist;
-      camera.position.set(cx, cy, cz);
-      camera.lookAt(0, 0.75, 0);
-
-      const w = host.clientWidth || 760;
-      const h = host.clientHeight || 460;
-
-      actorHeads.forEach((a, i) => {
-        const amp = a.active ? 0.035 : 0.012;
-        const speed = a.active ? 5.0 : 1.6;
-        a.group.position.y = a.baseY + Math.sin(t * speed + a.phase) * amp;
-
-        projVec.set(a.group.position.x, a.group.position.y + 1.48, a.group.position.z);
-        projVec.project(camera);
-        const sx = (projVec.x * 0.5 + 0.5) * w;
-        const sy = (-projVec.y * 0.5 + 0.5) * h;
-        const el = labelEls[i];
-        if (el) {
-          el.style.left = `${sx}px`;
-          el.style.top = `${sy}px`;
+        if (st.waypoints.length > 0) {
+          const wp = st.waypoints[0];
+          const dx = wp.x - st.x;
+          const dy = wp.y - st.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 2.5) {
+            const speed = 115;
+            st.vx = (dx / dist) * speed;
+            st.vy = (dy / dist) * speed;
+            st.x += st.vx * dt;
+            st.y += st.vy * dt;
+            st.walkPhase += dt * 11;
+            st.dir = resolveWalkDirection(st.vx, st.vy);
+          } else {
+            st.x = wp.x;
+            st.y = wp.y;
+            st.waypoints.shift();
+            if (st.waypoints.length === 0) {
+              st.vx = 0;
+              st.vy = 0;
+              st.dir = destSeat.dir;
+            }
+          }
+        } else {
+          st.vx = 0;
+          st.vy = 0;
+          st.dir = destSeat.dir;
         }
       });
 
-      renderer.render(scene, camera);
-      raf = requestAnimationFrame(animate);
-    };
-    raf = requestAnimationFrame(animate);
+      // 4. Depth-sort & draw 3-direction sprites (zero idle bounce loops!)
+      const sorted = roster
+        .map((ag, idx) => ({ ag, idx, seat: getAgentSeat(idx), st: simRef.current.get(ag.id)! }))
+        .filter((item) => Boolean(item.st))
+        .sort((a, b) => a.st.y - b.st.y);
 
-    return () => {
-      cancelAnimationFrame(raf);
-      ro.disconnect();
-      dom.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-      dom.removeEventListener('wheel', onWheel);
-      renderer.dispose();
+      for (const { ag, idx, seat, st } of sorted) {
+        const moving = Math.hypot(st.vx, st.vy) > 4;
+        const stepBob = moving ? Math.abs(Math.sin(st.walkPhase)) * 2.2 : 0;
+        const stride = moving ? Math.round(Math.sin(st.walkPhase) * 3.5) : 0;
+        const isSel = selId === ag.id;
+        const app = resolveAgentAppearance(idx, ag.color, ag.appearance);
+        const atSeat = Math.hypot(st.x - seat.x, st.y - seat.y) < 12;
+
+        const rawSpeech = ag.speechSnippet?.trim();
+        const bubbleText = ag.awaiting
+          ? propsRef.current.isAr
+            ? 'ينتظر موافقتك!'
+            : 'Needs approval!'
+          : ag.active
+            ? rawSpeech || ag.statusLabel || (propsRef.current.isAr ? 'يعمل الآن...' : 'Working...')
+            : isSel && rawSpeech
+              ? rawSpeech
+              : undefined;
+
+        const customUrl =
+          st.dir === 'back'
+            ? ag.appearance?.customSprites?.back
+            : st.dir === 'left' || st.dir === 'right'
+              ? ag.appearance?.customSprites?.side
+              : ag.appearance?.customSprites?.front;
+        const customImg = getCustomSpriteImg(customUrl);
+
+        if (customImg && ag.appearance?.designPrompt) {
+          ctx!.save();
+          ctx!.translate(st.x, st.y - stepBob);
+          if (st.dir === 'left') ctx!.scale(-1, 1);
+          ctx!.drawImage(customImg, -22, -34, 44, 44);
+          ctx!.restore();
+          // Overlay status & name badge cleanly
+          drawDirectionalPixelSprite(ctx!, st.x, st.y - stepBob, {
+            shirt: 'transparent',
+            hair: 'transparent',
+            skin: 'transparent',
+            hairStyle: 'bald',
+            dir: st.dir,
+            isSelected: isSel,
+            statusColor: ag.awaiting ? '#f59e0b' : ag.active ? '#34d399' : undefined,
+            bubbleText,
+            bubbleWarn: Boolean(ag.awaiting),
+            label: roster.length <= 12 || isSel || ag.active ? ag.name : null,
+            labelAbove: Boolean(seat.labelAbove && atSeat),
+          });
+        } else {
+          drawDirectionalPixelSprite(ctx!, st.x, st.y - stepBob, {
+            shirt: app.shirtColor,
+            hair: app.hairColor,
+            skin: app.skinTone,
+            hairStyle: app.hairStyle,
+            acc: app.accessory,
+            dir: st.dir,
+            stride,
+            blink: t < st.blinkUntil,
+            isSelected: isSel,
+            statusColor: ag.awaiting ? '#f59e0b' : ag.active ? '#34d399' : undefined,
+            bubbleText,
+            bubbleWarn: Boolean(ag.awaiting),
+            label: roster.length <= 12 || isSel || ag.active ? ag.name : null,
+            labelAbove: Boolean(seat.labelAbove && atSeat),
+          });
+        }
+      }
+
+      ctx!.restore();
+
+      // Periodically sync DOM clickable hit targets with live positions
+      labelTick++;
+      if (labelTick % 12 === 1) {
+        const rects = roster.map((ag) => {
+          const st = simRef.current.get(ag.id);
+          const vx = ox + (st?.x ?? 500) * scale;
+          const vy = oy + (st?.y ?? 280) * scale;
+          return {
+            id: ag.id,
+            leftPct: Math.max(3, Math.min(97, (vx / Math.max(1, cw)) * 100)),
+            topPct: Math.max(5, Math.min(95, (vy / Math.max(1, ch)) * 100)),
+          };
+        });
+        setLabelRects(rects);
+      }
+
+      rafId = requestAnimationFrame(frame);
     };
-  }, [open, isRunning, agents.length, lang]);
+
+    rafId = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(rafId);
+  }, [open]);
 
   if (!open) return null;
 
-  return (
+  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!onSelectAgent || !canvasRef.current) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const { scale, ox, oy } = viewMetricsRef.current;
+    const px = (e.clientX - rect.left - ox) / Math.max(0.01, scale);
+    const py = (e.clientY - rect.top - oy) / Math.max(0.01, scale);
+
+    let bestId: string | null = null;
+    let bestDist = 42;
+    displayAgents.forEach((ag, idx) => {
+      const seat = getAgentSeat(idx);
+      const st = simRef.current.get(ag.id);
+      const ax = st ? st.x : seat.x;
+      const ay = st ? st.y : seat.y;
+      const d = Math.hypot(ax - px, ay - py);
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = ag.id;
+      }
+    });
+    if (bestId) onSelectAgent(bestId);
+  };
+
+  const sceneBody = (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={isAr ? 'نشاط الوكلاء' : 'Agent activity'}
-      onClick={onClose}
+      className="isometric-office"
       style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 1200,
-        background: 'rgba(0,0,0,0.62)',
-        display: 'grid',
-        placeItems: 'center',
-        padding: 24,
+        position: 'relative',
+        width: '100%',
+        height: '100%',
+        overflow: 'hidden',
+        background: '#0c0e14',
       }}
     >
+      <canvas
+        ref={canvasRef}
+        className="live-office-canvas"
+        onClick={handleCanvasClick}
+        style={{ width: '100%', height: '100%', display: 'block', cursor: onSelectAgent ? 'pointer' : 'default' }}
+      />
+      {/* Hairline SVG frame overlay */}
+      <svg
+        aria-hidden="true"
+        className="office-hud-overlay"
+        viewBox="0 0 960 600"
+        preserveAspectRatio="none"
+        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', opacity: 0.22 }}
+      >
+        <path
+          d="M 14 36 L 14 14 L 36 14 M 924 14 L 946 14 L 946 36 M 14 564 L 14 586 L 36 586 M 924 586 L 946 586 L 946 564"
+          fill="none"
+          stroke="#5e6ad2"
+          strokeWidth="1.5"
+        />
+      </svg>
+
+      {/* Accessible hitboxes & overflow toggle pills over agents */}
+      <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden' }}>
+        {displayAgents.map((ag, idx) => {
+          const r = labelRects.find((x) => x.id === ag.id);
+          const seat = getAgentSeat(idx);
+          const leftPct = r ? r.leftPct : (seat.x / WORLD_W) * 100;
+          const topPct = r ? r.topPct : (seat.y / WORLD_H) * 100;
+          return (
+            <div
+              key={ag.id}
+              data-agent-id={ag.id}
+              title={ag.name}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectAgent?.(ag.id);
+              }}
+              style={{
+                position: 'absolute',
+                left: `${leftPct}%`,
+                top: `${topPct}%`,
+                width: 38,
+                height: 44,
+                transform: 'translate(-50%, -65%)',
+                pointerEvents: onSelectAgent ? 'auto' : 'none',
+                cursor: onSelectAgent ? 'pointer' : 'default',
+                borderRadius: 10,
+              }}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  if (embedded) {
+    return (
       <div
-        onClick={e => e.stopPropagation()}
+        className="office-modal"
         style={{
-          width: 'min(960px, 92vw)',
-          height: 'min(580px, 82vh)',
-          background: '#1c1e24',
-          border: '1px solid rgba(255,255,255,0.1)',
-          borderRadius: 16,
-          display: 'grid',
-          gridTemplateRows: '44px 1fr',
+          position: 'relative',
+          width: '100%',
+          height: '100%',
+          minHeight: 320,
+          border: '1px solid var(--border)',
+          borderRadius: 'var(--radius-lg, 12px)',
           overflow: 'hidden',
-          boxShadow: '0 24px 60px rgba(0,0,0,0.55)',
+          background: '#0c0e14',
+          display: 'grid',
+          gridTemplateRows: hideHeader ? '1fr' : 'auto 1fr',
         }}
       >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            paddingInline: 16,
-            borderBottom: '1px solid rgba(255,255,255,0.08)',
-            fontSize: 13,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Activity size={15} />
-            <strong>{isAr ? 'نشاط الوكلاء' : 'Agent activity'}</strong>
-            <span style={{ color: '#94a3b8' }}>·</span>
-            <span style={{ color: isRunning ? '#34d399' : '#94a3b8' }}>
+        {!hideHeader && (
+          <div className="office-header" style={{ position: 'relative', padding: '7px 12px' }}>
+            <div className="office-title" style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Activity size={13} className={isRunning ? 'spin-icon' : ''} />
+              <span>{isAr ? 'المكتب الحي' : 'Live Office'}</span>
+              <span className="office-dot" />
+              <span className="muted" style={{ fontSize: 11 }}>
+                {isRunning
+                  ? isAr
+                    ? `يعمل الآن: ${activeCount || 1}${awaitingCount ? ` · بانتظارك: ${awaitingCount}` : ''}`
+                    : `Working: ${activeCount || 1}${awaitingCount ? ` · awaiting: ${awaitingCount}` : ''}`
+                  : isAr
+                    ? 'اضغط على أي شخصية لفتح محادثتها'
+                    : 'Click any character to open chat'}
+              </span>
+            </div>
+            <div className="office-hint" style={{ fontSize: 11 }}>
+              {agents.length} {isAr ? 'وكلاء' : 'agents'}
+            </div>
+          </div>
+        )}
+        {sceneBody}
+      </div>
+    );
+  }
+
+  return (
+    <div className="office-overlay" role="dialog" aria-modal="true" aria-label={isAr ? 'المكتب التفاعلي' : 'Live Office'}>
+      <div className="office-modal">
+        <div className="office-header">
+          <div className="office-title">
+            <Activity size={15} className={isRunning ? 'spin-icon' : ''} />
+            <span>{isAr ? 'المكتب التفاعلي' : 'Live Office'}</span>
+            <span className="office-dot" />
+            <span className="muted">
               {isRunning
-                ? isAr ? 'يعمل الآن' : 'Working now'
-                : isAr ? 'لا شيء يعمل الآن' : 'Nothing is running'}
+                ? isAr
+                  ? `يعمل الآن: ${activeCount || 1} وكيل${awaitingCount ? ` · بانتظار موافقة: ${awaitingCount}` : ''}`
+                  : `Working: ${activeCount || 1}${awaitingCount ? ` · awaiting approval: ${awaitingCount}` : ''}`
+                : isAr
+                  ? 'اضغط على أي وكيل للدخول إلى محادثته'
+                  : 'Click any agent to open chat'}
             </span>
           </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, color: '#94a3b8', fontSize: 12 }}>
-            <span>{isAr ? 'اسحب للتدوير · مرّر للتكبير' : 'Drag to rotate · Scroll to zoom'}</span>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: '#cbd5e1',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                padding: 4,
-              }}
-            >
-              <X size={16} />
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn ghost icon sm"
+            onClick={onClose}
+            aria-label={isAr ? 'إغلاق' : 'Close'}
+            title={isAr ? 'إغلاق' : 'Close'}
+          >
+            <X size={16} />
+          </button>
         </div>
-
-        <div style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
-          {webglError ? (
-            <div style={{ display: 'grid', placeItems: 'center', height: '100%', color: '#94a3b8', fontSize: 13 }}>
-              {isAr ? 'تعذر تهيئة العرض ثلاثي الأبعاد (WebGL غير متاح).' : 'WebGL unavailable.'}
-            </div>
-          ) : (
-            <>
-              <div ref={hostRef} style={{ width: '100%', height: '100%', cursor: 'grab' }} />
-              <div
-                ref={labelLayerRef}
-                style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden' }}
-              />
-            </>
-          )}
-        </div>
+        {sceneBody}
       </div>
     </div>
   );

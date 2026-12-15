@@ -120,6 +120,24 @@ export interface ProviderPreset {
 }
 
 /**
+ * Customizable 3-directional visual appearance for Office agents
+ */
+export interface AgentAppearance {
+  hairStyle?: 'short' | 'parted' | 'bob' | 'spiky' | 'curly' | 'bald';
+  hairColor?: string;
+  shirtColor?: string;
+  jacketColor?: string;
+  skinTone?: string;
+  accessory?: 'none' | 'glasses' | 'headset' | 'cap';
+  customSprites?: {
+    front?: string;
+    back?: string;
+    side?: string;
+  };
+  designPrompt?: string;
+}
+
+/**
  * Agent definition
  */
 export interface Agent {
@@ -128,6 +146,7 @@ export interface Agent {
   roleId: string;
   providerId: string;
   model: string;
+  appearance?: AgentAppearance;
   createdAt: string;
   updatedAt: string;
 }
@@ -174,12 +193,17 @@ export interface Turn {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
+  internal?: boolean;
   createdAt: string;
 }
 
 export interface Step {
   id: string;
   agentId: string;
+  label?: string;
+  toolsUsed?: string[];
+  activeTool?: string;
+  awaitingApproval?: boolean;
   turns: Turn[];
   status: 'pending' | 'running' | 'awaiting' | 'completed' | 'failed';
   diagnostics?: Record<string, unknown>;
@@ -215,19 +239,34 @@ export interface ApprovalRequest {
   expiresAt?: string;
 }
 
+export type { BrowserStateEvent, ArchivedSkillItem, ArchivedSkillGroup } from './contracts';
+
 /**
  * App Settings
  */
 export interface AppSettings {
+  lang?: 'ar' | 'en';
   theme: 'light' | 'dark' | 'system';
   language: 'ar' | 'en';
   modelPolicy?: 'smart' | 'balanced' | 'quality' | 'economy';
+  uiScale?: number;
   autoSaveApprovals: boolean;
+  autoApproveWrites?: boolean;
+  autoApproveTrustedSkills?: boolean;
+  allowSkillScripts?: boolean;
   showWelcomeScreen: boolean;
   defaultWorkspace?: string;
+  workspaceDir?: string;
   skillsDir: string;
   critiqueRounds?: number;
+  maxToolIterations?: number;
+  maxRunTokens?: number;
+  stepTokenCap?: number;
   tokenBudget?: number;
+  disabledTools?: string[];
+  disabledSkills?: string[];
+  firstTokenTimeoutSec?: number;
+  idleTimeoutSec?: number;
 }
 
 /**

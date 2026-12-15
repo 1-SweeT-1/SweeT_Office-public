@@ -11,7 +11,8 @@
     "verify:package": "node scripts/verify-package.mjs",
     "dist": "npm run build:win && npm run verify:package",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "node scripts/e2e-smoke.mjs"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
@@ -28,7 +29,6 @@
     "@types/node": "^22.13.0",
     "@types/react": "^19.0.8",
     "@types/react-dom": "^19.0.3",
-    "@types/three": "^0.187.0",
     "@types/turndown": "^5.0.6",
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^45.6.1",
@@ -41,7 +41,6 @@
     "playwright": "^1.65.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "three": "^0.187.0",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
     "vitest": "^3.0.5",

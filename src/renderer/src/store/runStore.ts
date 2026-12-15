@@ -2,6 +2,22 @@ import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
 import type { Run, Step, Turn, ApprovalRequest } from '@shared/types';
 
+function findRunningStepIndex(steps: Step[], stepId?: string, agentId?: string): number {
+  if (stepId) {
+    const byId = steps.findIndex((s) => s.id === stepId);
+    if (byId >= 0) return byId;
+  }
+  if (agentId) {
+    for (let i = steps.length - 1; i >= 0; i--) {
+      if (steps[i].status === 'running' && steps[i].agentId === agentId) return i;
+    }
+  }
+  for (let i = steps.length - 1; i >= 0; i--) {
+    if (steps[i].status === 'running') return i;
+  }
+  return steps.length - 1;
+}
+
 interface RunState {
   // State
   activeRun: Run | null;
@@ -22,6 +38,7 @@ interface RunState {
     opts?: { agentId?: string; attachments?: Array<{ name: string; path: string }> }
   ) => Promise<string | null>;
   followUp: (runId: string, prompt: string) => Promise<boolean>;
+  selectRun: (run: Run | null) => void;
   retryStep: (runId: string, stepId: string) => Promise<boolean>;
   cancelRun: (runId: string) => Promise<boolean>;
   loadRuns: (companyId?: string) => Promise<void>;
@@ -90,13 +107,93 @@ export const useRunStore = create<RunState>()(
       return null;
     },
 
+    selectRun: (run) => {
+      set({
+        activeRun: run,
+        isRunning: run?.status === 'running',
+        activeStep: null,
+        activeTurn: null,
+      });
+    },
+
     followUp: async (runId, prompt) => {
       if (typeof window?.api?.followUp !== 'undefined') {
         try {
+          set((state) => {
+            const target = state.activeRun?.id === runId
+              ? state.activeRun
+              : state.runHistory.find((r) => r.id === runId) || null;
+            const trimmed = prompt.trim();
+            const lastStep = target?.steps?.[target.steps.length - 1];
+            const pendingAgentId =
+              target?.mode === 'company'
+                ? target.steps?.find((s) => s.agentId === 'ceo')?.agentId || 'ceo'
+                : lastStep?.agentId || 'ceo';
+            const updatedTarget = target
+              ? {
+                  ...target,
+                  status: 'running' as const,
+                  steps: trimmed
+                    ? [
+                        ...(target.steps || []),
+                        {
+                          id: `pending-${Date.now()}`,
+                          agentId: pendingAgentId,
+                          status: 'running' as const,
+                          turns: [
+                            { id: `u_${Date.now()}`, role: 'user' as const, content: prompt, createdAt: new Date().toISOString() },
+                          ],
+                          createdAt: new Date().toISOString(),
+                        } as Step,
+                      ]
+                    : target.steps,
+                }
+              : state.activeRun;
+            return {
+              isRunning: true,
+              lastError: undefined,
+              activeRun: updatedTarget,
+            } as any;
+          });
           const result = await window.api.followUp(runId, prompt);
+          if (result.ok && typeof window?.api?.getRun === 'function') {
+            const fresh = await window.api.getRun(runId).catch(() => null);
+            if (fresh?.ok && fresh.value) {
+              set((state) => ({
+                isRunning: false,
+                activeRun: fresh.value as Run,
+                runHistory: [
+                  fresh.value as Run,
+                  ...state.runHistory.filter((r) => r.id !== runId).slice(0, 99),
+                ],
+              }));
+              return true;
+            }
+          }
+          if (!result.ok && typeof window?.api?.getRun !== 'undefined') {
+            const fresh = await window.api.getRun(runId);
+            if (fresh.ok && fresh.value) {
+              const failedRun = fresh.value as Run;
+              set((state) => ({
+                activeRun: failedRun,
+                isRunning: false,
+                lastError: result.error,
+                runHistory: [
+                  failedRun,
+                  ...state.runHistory.filter((r) => r.id !== runId).slice(0, 99),
+                ],
+              } as any));
+              return false;
+            }
+          }
+          set(() => ({
+            isRunning: false,
+            lastError: result.ok ? undefined : result.error,
+          } as any));
           return result.ok;
         } catch (e) {
           console.error('Failed to follow up:', e);
+          set({ isRunning: false });
           return false;
         }
       }
@@ -137,9 +234,20 @@ export const useRunStore = create<RunState>()(
       if (typeof window?.api?.cancelRun !== 'undefined') {
         try {
           const result = await window.api.cancelRun(runId);
-          if (get().activeRun?.id === runId) {
-            set({ activeRun: null, activeStep: null, activeTurn: null, isRunning: false });
-          }
+          set((state) => {
+            if (state.activeRun?.id !== runId) return state;
+            const cancelledRun = { ...state.activeRun, status: 'cancelled' as const };
+            return {
+              activeRun: null,
+              activeStep: null,
+              activeTurn: null,
+              isRunning: false,
+              runHistory: [
+                cancelledRun,
+                ...state.runHistory.filter((r) => r.id !== runId).slice(0, 99),
+              ],
+            };
+          });
           return result.ok;
         } catch (e) {
           console.error('Failed to cancel run:', e);
@@ -185,7 +293,30 @@ export const useRunStore = create<RunState>()(
                     updatedAt: new Date().toISOString(),
                   } as any)
                 : null);
-            const steps = step && baseRun ? [...(baseRun.steps || []), step] : baseRun?.steps || [];
+            let steps = baseRun?.steps || [];
+            if (step && baseRun) {
+              const pendingIdx = steps.findIndex(
+                (s: Step) => typeof s.id === 'string' && s.id.startsWith('pending-') && s.status === 'running'
+              );
+              if (pendingIdx >= 0) {
+                const pending = steps[pendingIdx];
+                steps = steps.map((s: Step, i: number) =>
+                  i === pendingIdx
+                    ? { ...step, turns: pending.turns?.length ? pending.turns : step.turns || [] }
+                    : s
+                );
+              } else {
+                const parentIdx = findRunningStepIndex(steps);
+                const isChildDelegate =
+                  parentIdx >= 0 &&
+                  steps[parentIdx]?.status === 'running' &&
+                  step.agentId !== steps[parentIdx]?.agentId;
+                steps = [
+                  ...steps,
+                  isChildDelegate ? { ...step, label: step.label || 'مفوّض' } : step,
+                ];
+              }
+            }
             return {
               isRunning: true,
               activeStep: step || state.activeStep,
@@ -196,18 +327,23 @@ export const useRunStore = create<RunState>()(
           case 'delta': {
             if (!state.activeRun || !data?.text) return state;
             const steps = [...(state.activeRun.steps || [])];
-            const idx = steps.findIndex(s => s.agentId === data.agentId && s.status === 'running');
-            const targetIdx = idx >= 0 ? idx : steps.length - 1;
+            const targetIdx = findRunningStepIndex(steps, data?.stepId, data?.agentId);
             if (targetIdx >= 0) {
               const step = { ...steps[targetIdx] };
-              step.turns = [
-                {
-                  id: 'live',
-                  role: 'assistant',
-                  content: data.text,
-                  createdAt: new Date().toISOString(),
-                } as any,
-              ];
+              const existingTurns = Array.isArray(step.turns) ? [...step.turns] : [];
+              const liveIdx = existingTurns.findIndex((t: any) => t.id === 'live');
+              const liveTurn = {
+                id: 'live',
+                role: 'assistant',
+                content: data.text,
+                createdAt: new Date().toISOString(),
+              } as any;
+              if (liveIdx >= 0) {
+                existingTurns[liveIdx] = liveTurn;
+              } else {
+                existingTurns.push(liveTurn);
+              }
+              step.turns = existingTurns;
               steps[targetIdx] = step;
               return { activeRun: { ...state.activeRun, steps } };
             }
@@ -220,18 +356,67 @@ export const useRunStore = create<RunState>()(
                 currentStepIndex: state.currentStepIndex + 1,
               };
             }
-            const steps = (state.activeRun.steps || []).map(s =>
-              s.id === data?.stepId || (s.agentId === data?.agentId && s.status === 'running')
-                ? {
-                    ...s,
-                    status: 'completed' as const,
-                    diagnostics: data?.diagnostics,
-                    turns: data?.output
-                      ? [{ id: data.stepId || 'out', role: 'assistant' as const, content: data.output, createdAt: new Date().toISOString() }]
-                      : s.turns,
-                  }
-                : s
-            );
+            const curSteps = state.activeRun.steps || [];
+            const targetIdx = findRunningStepIndex(curSteps, data?.stepId, data?.agentId);
+            const targetStep = targetIdx >= 0 ? curSteps[targetIdx] : undefined;
+            const hasSubsequentSteps = targetIdx >= 0 && targetIdx < curSteps.length - 1;
+            const baseTurns = targetStep
+              ? (Array.isArray(targetStep.turns) ? targetStep.turns : []).filter((t: any) => t.id !== 'live')
+              : [];
+            const userOnlyTurns = baseTurns.filter((t) => t.role === 'user');
+            const toolsUsed = Array.isArray(data?.toolsUsed) && data.toolsUsed.length > 0
+              ? data.toolsUsed
+              : targetStep?.toolsUsed;
+
+            let steps: Step[];
+            if (hasSubsequentSteps && targetStep && data?.output && userOnlyTurns.length > 0) {
+              steps = [
+                ...curSteps.slice(0, targetIdx),
+                {
+                  ...targetStep,
+                  id: `${targetStep.id}-req`,
+                  status: 'completed' as const,
+                  activeTool: undefined,
+                  turns: userOnlyTurns,
+                },
+                ...curSteps.slice(targetIdx + 1),
+                {
+                  ...targetStep,
+                  status: 'completed' as const,
+                  label: targetStep.label || 'الخلاصة النهائية',
+                  activeTool: undefined,
+                  toolsUsed,
+                  diagnostics: data?.diagnostics,
+                  turns: [
+                    {
+                      id: data.stepId || 'out',
+                      role: 'assistant' as const,
+                      content: data.output,
+                      createdAt: new Date().toISOString(),
+                    },
+                  ],
+                },
+              ];
+            } else {
+              steps = curSteps.map((s, idx) => {
+                if (idx !== targetIdx) return s;
+                const sBase = (Array.isArray(s.turns) ? s.turns : []).filter((t: any) => t.id !== 'live');
+                const mergedTurns = data?.output
+                  ? [
+                      ...sBase,
+                      { id: data.stepId || 'out', role: 'assistant' as const, content: data.output, createdAt: new Date().toISOString() },
+                    ]
+                  : sBase;
+                return {
+                  ...s,
+                  status: 'completed' as const,
+                  activeTool: undefined,
+                  toolsUsed,
+                  diagnostics: data?.diagnostics,
+                  turns: mergedTurns,
+                };
+              });
+            }
             return {
               activeStep: null,
               currentStepIndex: state.currentStepIndex + 1,
@@ -255,14 +440,19 @@ export const useRunStore = create<RunState>()(
                 : state.runHistory,
             };
           }
-          case 'run_failed':
+          case 'run_failed': {
+            const failedRun = state.activeRun ? { ...state.activeRun, status: 'failed' as const } : null;
             return {
               isRunning: false,
               lastError: data?.error,
-              activeRun: state.activeRun ? { ...state.activeRun, status: 'failed' as const } : null,
+              activeRun: failedRun,
               activeStep: null,
               activeTurn: null,
+              runHistory: failedRun
+                ? [failedRun, ...state.runHistory.filter(r => r.id !== failedRun.id).slice(0, 99)]
+                : state.runHistory,
             } as any;
+          }
           case 'approval':
             if (!data?.id) return state;
             return {
@@ -270,10 +460,37 @@ export const useRunStore = create<RunState>()(
                 ? state.pendingApprovals
                 : [...state.pendingApprovals, data],
             };
+          case 'tool_start':
+            if (state.activeRun) {
+              const curSteps = state.activeRun.steps || [];
+              const targetIdx = findRunningStepIndex(curSteps, data?.stepId, data?.agentId);
+              const toolName = String(data?.tool || 'tool');
+              const steps = curSteps.map((s, idx) => {
+                if (idx !== targetIdx) return s;
+                const prevTools = Array.isArray(s.toolsUsed) ? s.toolsUsed : [];
+                const nextTools =
+                  toolName !== 'delegate_task' && !prevTools.includes(toolName)
+                    ? [...prevTools, toolName]
+                    : prevTools;
+                return { ...s, awaitingApproval: false, activeTool: toolName, toolsUsed: nextTools };
+              });
+              return { activeRun: { ...state.activeRun, steps } };
+            }
+            return state;
+          case 'tool':
+            if (state.activeRun) {
+              const curSteps = state.activeRun.steps || [];
+              const targetIdx = findRunningStepIndex(curSteps, data?.stepId, data?.agentId);
+              const steps = curSteps.map((s, idx) =>
+                idx === targetIdx ? { ...s, activeTool: undefined } : s
+              );
+              return { activeRun: { ...state.activeRun, steps } };
+            }
+            return state;
           case 'status':
             if (data?.status === 'awaiting' && state.activeRun) {
               const steps = (state.activeRun.steps || []).map((s, idx, arr) =>
-                idx === arr.length - 1 ? { ...s, awaitingApproval: true } : s
+                idx === arr.length - 1 ? { ...s, awaitingApproval: true, activeTool: undefined } : s
               );
               return { activeRun: { ...state.activeRun, steps } };
             }

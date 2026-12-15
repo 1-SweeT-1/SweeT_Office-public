@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Plus, Edit, Trash2, Save, X, Lightbulb, Award, Users } from 'lucide-react';
+import { Plus, Edit, Trash2, Save, X, Lightbulb, Award, Users, MessageSquare, Search } from 'lucide-react';
 import { useAppStore } from '../store/appStore';
-import { Agent } from '@shared/types';
+import { Agent, AgentAppearance } from '@shared/types';
+import { CharacterStudio } from '../components/CharacterStudio';
 
 interface CompanyForm {
   companyName?: string;
@@ -37,12 +38,15 @@ const AgentsPage: React.FC = () => {
     removeCompany,
     saveDepartment,
     removeDepartment,
+    setActivePage,
   } = useAppStore();
   const [subTab, setSubTab] = useState<'agents' | 'departments' | 'companies'>('agents');
+  const [agentQuery, setAgentQuery] = useState('');
+  const [deptFilter, setDeptFilter] = useState<string>('all');
   const [showAddAgent, setShowAddAgent] = useState(false);
   const [showFounderModal, setShowFounderModal] = useState(false);
   const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
-  const [formData, setFormData] = useState<Partial<Agent> & CompanyForm & { color?: string; departmentId?: string }>({});
+  const [formData, setFormData] = useState<Partial<Agent> & CompanyForm & { color?: string; departmentId?: string; appearance?: AgentAppearance }>({});
   const [benchLoading, setBenchLoading] = useState<Record<string, boolean>>({});
   const [benchResults, setBenchResults] = useState<Record<string, string>>({});
 
@@ -100,12 +104,17 @@ const AgentsPage: React.FC = () => {
     { id: 'analyst', name: { ar: 'محلل', en: 'Analyst' } },
     { id: 'engineer', name: { ar: 'مهندس', en: 'Engineer' } },
     { id: 'designer', name: { ar: 'مصمم', en: 'Designer' } },
+    { id: 'video', name: { ar: 'مهندس فيديو ومونتاج', en: 'Video Producer' } },
+    { id: 'blender_3d', name: { ar: 'فنان 3D و Blender', en: '3D Artist' } },
+    { id: 'image_creator', name: { ar: 'منشئ صور', en: 'Image Creator' } },
     { id: 'writer', name: { ar: 'كاتب', en: 'Writer' } },
     { id: 'marketer', name: { ar: 'مسوّق', en: 'Marketer' } },
     { id: 'critic', name: { ar: 'ناقد', en: 'Critic' } },
     { id: 'factchecker', name: { ar: 'مدقق حقائق', en: 'Fact-checker' } },
   ];
   const [selectedRole, setSelectedRole] = useState<string>('assistant');
+  const [proposalPreview, setProposalPreview] = useState<any>(null);
+  const [proposalError, setProposalError] = useState<string | null>(null);
 
   const localize = (val: unknown, fallback = ''): string => {
     if (typeof val === 'string') return val;
@@ -122,8 +131,14 @@ const AgentsPage: React.FC = () => {
   };
 
   const handleAddAgent = () => {
+    const firstProv = providers.find((p) => p.isEnabled !== false) || providers[0];
     setEditingAgent(null);
-    setFormData({ color: AGENT_COLORS[0], providerId: 'openai', model: 'gpt-4o' });
+    setFormData({
+      color: AGENT_COLORS[0],
+      providerId: firstProv?.id || 'openai',
+      model: firstProv?.defaultModel || firstProv?.models?.[0] || 'gpt-4o',
+      appearance: { shirtColor: AGENT_COLORS[0], hairColor: '#18181b', skinTone: '#e5b88f', hairStyle: 'short', accessory: 'none' },
+    });
     setSelectedRole('assistant');
     setShowAddAgent(true);
   };
@@ -135,6 +150,7 @@ const AgentsPage: React.FC = () => {
       ...agent,
       name: localize(anyAgent.name, agent.id),
       color: anyAgent.color || AGENT_COLORS[0],
+      appearance: agent.appearance || anyAgent.appearance,
     });
     setSelectedRole(agent.roleId || anyAgent.role || 'assistant');
     setShowAddAgent(true);
@@ -164,7 +180,10 @@ const AgentsPage: React.FC = () => {
         }));
       }
     } catch (e) {
-      console.error('Bench error:', e);
+      setBenchResults(prev => ({
+        ...prev,
+        [agentId]: e instanceof Error ? e.message : (lang === 'ar' ? 'تعذر تشغيل الاختبار' : 'Benchmark error'),
+      }));
     } finally {
       setBenchLoading(prev => ({ ...prev, [agentId]: false }));
     }
@@ -172,6 +191,7 @@ const AgentsPage: React.FC = () => {
 
   const handleSaveAgent = async () => {
     const existing = editingAgent as any;
+    const chosenColor = formData.appearance?.shirtColor || formData.color;
     const agent: Agent = {
       ...(existing || {}),
       id: editingAgent?.id || Date.now().toString(),
@@ -181,7 +201,8 @@ const AgentsPage: React.FC = () => {
       model: formData.model || 'gpt-4o',
       createdAt: editingAgent?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      ...(formData.color ? { color: formData.color } : {}),
+      ...(chosenColor ? { color: chosenColor } : {}),
+      ...(formData.appearance ? { appearance: formData.appearance } : {}),
     } as Agent;
 
     await saveAgent(agent);
@@ -192,17 +213,21 @@ const AgentsPage: React.FC = () => {
 
   const handleProposeCompany = async () => {
     if (typeof window?.api?.proposeCompany !== 'undefined') {
+      setProposalError(null);
       try {
-        await window.api.proposeCompany({
+        const res = await window.api.proposeCompany({
           companyName: formData.companyName || '',
           domain: formData.domain || '',
           description: formData.description || '',
           numTeams: formData.numTeams || 3,
         });
-        setShowFounderModal(false);
-        setFormData({});
+        if (res?.ok && res?.value) {
+          setProposalPreview(res.value);
+        } else {
+          setProposalError(res?.error || (lang === 'ar' ? 'تعذر إنشاء المقترح' : 'Failed to propose company'));
+        }
       } catch (e) {
-        console.error('Failed to propose company:', e);
+        setProposalError(e instanceof Error ? e.message : String(e));
       }
     }
   };
@@ -213,8 +238,12 @@ const AgentsPage: React.FC = () => {
   };
 
   const getAgentInitials = (name: string): string => {
-    const clean = name.trim();
+    const clean = name.trim().replace(/^ال(?=[أ-ي])/, '');
     if (!clean) return 'A';
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return (parts[0][0] + parts[1].replace(/^ال/, '')[0]).toUpperCase();
+    }
     return clean.slice(0, 2).toUpperCase();
   };
 
@@ -376,7 +405,7 @@ const AgentsPage: React.FC = () => {
           )}
 
           {confirmDeleteCompanyId && (
-            <div className="card pad-lg" style={{ border: '1px solid var(--danger, #f87171)', display: 'grid', gap: 10 }}>
+            <div className="card pad-lg" style={{ border: '1px solid var(--danger)', display: 'grid', gap: 10 }}>
               <strong>{lang === 'ar' ? 'تأكيد حذف الشركة' : 'Confirm Company Deletion'}</strong>
               <p className="small" style={{ margin: 0 }}>
                 {lang === 'ar'
@@ -631,6 +660,8 @@ const AgentsPage: React.FC = () => {
         </div>
       )}
 
+      {subTab === 'departments' && (
+      <>
       {/* Team / Departments Overview */}
       <div className="section-title">
         <span>{t('departments')} ({departments.length})</span>
@@ -638,7 +669,7 @@ const AgentsPage: React.FC = () => {
         <span className="line" />
       </div>
 
-      <div className="card">
+      <div className="card" style={{ marginBottom: 18 }}>
         <div className="team">
           {departments.map(dept => {
             const deptAgents = agents.filter(a => {
@@ -680,11 +711,42 @@ const AgentsPage: React.FC = () => {
           })}
         </div>
       </div>
+      </>
+      )}
 
       {/* Agents Grid */}
-      <div className="section-title">
-        <span>{t('agents')} ({agents.length})</span>
-        <span className="line" />
+      {subTab === 'agents' && (
+      <>
+      <div className="row between wrap" style={{ gap: 10, marginBottom: 14 }}>
+        <div className="search-field" style={{ maxWidth: 320, flex: '1 1 220px' }}>
+          <Search size={15} />
+          <input
+            type="text"
+            className="input"
+            value={agentQuery}
+            onChange={(e) => setAgentQuery(e.target.value)}
+            placeholder={lang === 'ar' ? 'ابحث باسم الوكيل أو دوره...' : 'Search agents...'}
+          />
+        </div>
+        <div className="chips">
+          <button
+            type="button"
+            className={`chip ${deptFilter === 'all' ? 'active' : ''}`}
+            onClick={() => setDeptFilter('all')}
+          >
+            <span>{lang === 'ar' ? 'الكل' : 'All'} ({agents.length})</span>
+          </button>
+          {departments.map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              className={`chip ${deptFilter === d.id ? 'active' : ''}`}
+              onClick={() => setDeptFilter(d.id)}
+            >
+              <span>{localize(d.name, d.id)}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       {agents.length === 0 ? (
@@ -697,7 +759,17 @@ const AgentsPage: React.FC = () => {
         </div>
       ) : (
         <div className="grid cols">
-          {agents.map((agent, idx) => {
+          {agents
+            .filter((agent) => {
+              const anyA = agent as any;
+              if (deptFilter !== 'all' && anyA.departmentId !== deptFilter) return false;
+              const q = agentQuery.trim().toLowerCase();
+              if (!q) return true;
+              const name = localize(anyA.name, agent.id).toLowerCase();
+              const title = localize(anyA.title, '').toLowerCase();
+              return name.includes(q) || title.includes(q) || agent.id.toLowerCase().includes(q);
+            })
+            .map((agent, idx) => {
             const anyAgent = agent as any;
             const displayName = localize(anyAgent.name, agent.id);
             const displayTitle = localize(anyAgent.title, getRoleName(agent.roleId || anyAgent.role));
@@ -718,6 +790,19 @@ const AgentsPage: React.FC = () => {
                     <div className="muted small">{displayTitle}</div>
                   </div>
                   <div className="row" style={{ gap: '4px' }}>
+                    <button
+                      type="button"
+                      className="btn icon sm ghost"
+                      onClick={() => {
+                        try {
+                          localStorage.setItem('sweet.selectedAgentId', agent.id);
+                        } catch {}
+                        setActivePage('office');
+                      }}
+                      title={lang === 'ar' ? 'دردشة الآن' : 'Chat now'}
+                    >
+                      <MessageSquare size={14} />
+                    </button>
                     <button
                       className="btn icon sm ghost"
                       onClick={() => handleEditAgent(agent)}
@@ -764,11 +849,13 @@ const AgentsPage: React.FC = () => {
           })}
         </div>
       )}
+      </>
+      )}
 
       {/* Add/Edit Agent Modal */}
       {showAddAgent && (
         <div className="overlay" onClick={() => setShowAddAgent(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+          <div className="modal" style={{ maxWidth: 920, width: '94vw' }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <h2>{editingAgent ? t('edit_agent') : t('add_agent')}</h2>
               <button className="btn icon sm ghost" onClick={() => setShowAddAgent(false)}>
@@ -776,7 +863,8 @@ const AgentsPage: React.FC = () => {
               </button>
             </div>
 
-            <div className="modal-body">
+            <div className="modal-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, alignItems: 'start' }}>
+              <div style={{ display: 'grid', gap: 12 }}>
               <div className="field">
                 <label className="label">{t('agent_name')}</label>
                 <input
@@ -897,6 +985,22 @@ const AgentsPage: React.FC = () => {
                   ))}
                 </div>
               </div>
+              </div>
+
+              <CharacterStudio
+                lang={lang}
+                providers={providers}
+                defaultProviderId={formData.providerId}
+                defaultModel={formData.model}
+                value={formData.appearance}
+                onApprove={(approvedAppearance) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    color: approvedAppearance.shirtColor || prev.color,
+                    appearance: approvedAppearance,
+                  }))
+                }
+              />
             </div>
 
             <div className="modal-foot">
@@ -970,10 +1074,33 @@ const AgentsPage: React.FC = () => {
                   rows={3}
                 />
               </div>
+
+              {proposalError && (
+                <div className="small" style={{ color: 'var(--bad)' }}>{proposalError}</div>
+              )}
+
+              {proposalPreview && (
+                <div className="card pad" style={{ display: 'grid', gap: 8, background: 'var(--surface-2)' }}>
+                  <strong>{lang === 'ar' ? 'الهيكل المقترح' : 'Proposed Structure'}</strong>
+                  {proposalPreview.company && (
+                    <div className="small muted">{localize(proposalPreview.company.name, proposalPreview.company.id)}</div>
+                  )}
+                  <pre className="small ltr" style={{ margin: 0, maxHeight: 160, overflow: 'auto', whiteSpace: 'pre-wrap' }}>
+                    {JSON.stringify(proposalPreview, null, 2)}
+                  </pre>
+                </div>
+              )}
             </div>
 
             <div className="modal-foot">
-              <button className="btn ghost" onClick={() => setShowFounderModal(false)}>
+              <button
+                className="btn ghost"
+                onClick={() => {
+                  setShowFounderModal(false);
+                  setProposalPreview(null);
+                  setProposalError(null);
+                }}
+              >
                 {t('cancel')}
               </button>
               <button className="btn primary" onClick={handleProposeCompany}>

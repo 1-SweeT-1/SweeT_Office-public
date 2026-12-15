@@ -106,6 +106,7 @@ export const IPC_SCHEMAS: Record<Channel, z.ZodTypeAny> = {
         targetDir: anyStr.optional(),
         trustSkill: z.boolean().optional(),
         inspectOnly: z.boolean().optional(),
+        restoreArchive: z.boolean().optional(),
       }),
     ]),
   ]),

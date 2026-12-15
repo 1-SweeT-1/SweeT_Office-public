@@ -42,6 +42,8 @@ export function createConversation(opts: {
   maxTokens?: number;
   temperature?: number;
   stream: boolean;
+  initialMessages?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  onDelta?: (partialText: string) => void;
 }): {
   send: (params: { user: string; images?: string[] }) => Promise<ConversationResult>;
 } {
@@ -55,7 +57,12 @@ export function createConversation(opts: {
     toolResults: Array<{ id: string; content: string; error?: string }>;
   } = {
     id: `conv_${Date.now()}`,
-    messages: [],
+    messages: Array.isArray(opts.initialMessages)
+      ? opts.initialMessages.filter((m) => m?.content).map((m) => ({
+          role: m.role === 'assistant' ? 'assistant' : 'user',
+          content: String(m.content),
+        }))
+      : [],
     toolDefinitions: {},
     toolResults: [],
   };

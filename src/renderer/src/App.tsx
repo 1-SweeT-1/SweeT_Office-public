@@ -40,7 +40,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     if (this.state.hasError) {
       const isAr = useAppStore.getState().lang === 'ar';
       return (
-        <div className="app" style={{ display: 'grid', placeItems: 'center', minHeight: '100vh', padding: 24 }}>
+        <div className="app" style={{ display: 'grid', placeItems: 'center', minHeight: '100dvh', padding: 24 }}>
           <div className="card" style={{ maxWidth: 420, textAlign: 'center', padding: 24 }}>
             <h2 style={{ marginBottom: 8 }}>
               {isAr ? 'حدث خطأ غير متوقع في الواجهة' : 'Something went wrong in the interface'}
@@ -67,7 +67,7 @@ function App() {
   const { activePage, theme, lang } = useAppStore();
   const { pendingApprovals, onApproval, onApprovalDismiss, onRunEvent } = useRunStore();
   const [selectedApproval, setSelectedApproval] = useState<ApprovalRequest | null>(null);
-  const [navPinned, setNavPinned] = useState(true);
+  const [navPinned, setNavPinned] = useState(false);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -125,6 +125,8 @@ function App() {
   useEffect(() => {
     if (pendingApprovals.length > 0) {
       setSelectedApproval(pendingApprovals[0]);
+    } else {
+      setSelectedApproval(null);
     }
   }, [pendingApprovals]);
 
@@ -155,7 +157,7 @@ function App() {
       <div className={`shell ${navPinned ? 'nav-pinned' : ''}`}>
         <Sidebar />
         <main className="page">
-          <div className="page-inner">
+          <div className={activePage === 'office' ? 'page-inner page-inner--full' : 'page-inner'}>
             {renderActivePage()}
           </div>
         </main>

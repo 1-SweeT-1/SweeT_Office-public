@@ -114,7 +114,7 @@ export const useAppStore = create<AppState>()(
           const current = get().theme;
           const next = current === 'dark' ? 'light' : 'dark';
           set({ theme: next, settings: { ...get().settings, theme: next } });
-          // Apply theme to document
+          window.api?.updateSettings?.({ theme: next }).catch?.(() => {});
           if (typeof document !== 'undefined') {
             document.documentElement.setAttribute('data-theme', next);
           }
@@ -122,6 +122,7 @@ export const useAppStore = create<AppState>()(
 
         setTheme: (theme) => {
           set({ theme, settings: { ...get().settings, theme } });
+          window.api?.updateSettings?.({ theme }).catch?.(() => {});
           if (typeof document !== 'undefined') {
             document.documentElement.setAttribute('data-theme', theme);
           }
@@ -131,10 +132,12 @@ export const useAppStore = create<AppState>()(
           const current = get().lang;
           const next = current === 'ar' ? 'en' : 'ar';
           set({ lang: next, settings: { ...get().settings, language: next } });
+          window.api?.updateSettings?.({ language: next }).catch?.(() => {});
         },
 
         setLang: (lang) => {
           set({ lang, settings: { ...get().settings, language: lang } });
+          window.api?.updateSettings?.({ language: lang }).catch?.(() => {});
         },
 
         switchCompany: async (companyId) => {
@@ -322,14 +325,27 @@ export const useAppStore = create<AppState>()(
         },
 
         updateSettings: async (settingsUpdates) => {
+          let merged = { ...get().settings, ...settingsUpdates };
           if (typeof window?.api?.updateSettings !== 'undefined') {
             try {
-              await window.api.updateSettings(settingsUpdates);
+              const res = await window.api.updateSettings(settingsUpdates);
+              if (res?.ok && res?.value) {
+                merged = { ...merged, ...(res.value as any) };
+              }
             } catch (e) {
               console.error('Failed to update settings:', e);
             }
           }
-          set({ settings: { ...get().settings, ...settingsUpdates } });
+          const nextLang = (merged.language || get().lang) as 'ar' | 'en';
+          const nextTheme = merged.theme === 'system' ? 'dark' : ((merged.theme || get().theme) as 'light' | 'dark');
+          if (typeof document !== 'undefined' && settingsUpdates.theme) {
+            document.documentElement.setAttribute('data-theme', nextTheme);
+          }
+          set({
+            settings: merged,
+            ...(settingsUpdates.language ? { lang: nextLang } : {}),
+            ...(settingsUpdates.theme ? { theme: nextTheme } : {}),
+          });
         },
 
         loadState: async () => {

@@ -5,18 +5,21 @@ import {
   ExternalLink,
   FolderOpen,
   RefreshCw,
+  RotateCcw,
   Search,
   Star,
   StarOff,
+  Trash2,
   Wrench,
   X,
 } from 'lucide-react';
 import { useAppStore } from '../store/appStore';
 import { describeRuntimeStatus } from '../../../shared/runtime-status';
-import BrowserPage from './BrowserPage';
+import type { ArchivedSkillGroup } from '../../../shared/contracts';
 
 interface InstalledSkill {
   id: string;
+  dirName?: string;
   name: string;
   description?: string;
   version: string;
@@ -25,7 +28,7 @@ interface InstalledSkill {
   trusted?: boolean;
 }
 
-type LibraryTab = 'skills' | 'explore' | 'tools' | 'browser';
+type LibraryTab = 'skills' | 'archive' | 'explore' | 'tools';
 
 const TOOL_SECTIONS = [
   {
@@ -87,12 +90,17 @@ const SkillsPage: React.FC = () => {
     repo: string;
     files: Array<{ path: string; size?: number }>;
     totalSize?: number;
+    skillPreview?: string;
   } | null>(null);
   const [searchingRepos, setSearchingRepos] = useState(false);
   const [hasSearchedRepos, setHasSearchedRepos] = useState(false);
   const [installingRepo, setInstallingRepo] = useState<string | null>(null);
   const [installNotice, setInstallNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [installedSkills, setInstalledSkills] = useState<InstalledSkill[]>([]);
+  const [archiveGroups, setArchiveGroups] = useState<ArchivedSkillGroup[]>([]);
+  const [restoringKey, setRestoringKey] = useState<string | null>(null);
+  const [archiveNotice, setArchiveNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [skillDomain, setSkillDomain] = useState<string>('all');
   const [expandedSkillIds, setExpandedSkillIds] = useState<Record<string, boolean>>({});
   const [trustModal, setTrustModal] = useState<{
     skillId: string;
@@ -115,6 +123,7 @@ const SkillsPage: React.FC = () => {
     node?: string;
     python?: string;
     ffmpeg?: string;
+    systemFfmpeg?: string;
     browser?: string;
   }>({});
 
@@ -143,11 +152,12 @@ const SkillsPage: React.FC = () => {
     setRefreshing(true);
     try {
       if (typeof window?.api?.refreshSkills !== 'undefined') {
-        const res = await window.api.refreshSkills();
+        const res = (await window.api.refreshSkills()) as any;
         if (res.ok && Array.isArray(res.value)) {
           setInstalledSkills(
             res.value.map((s: any) => ({
               id: s.name || s.id || 'skill',
+              dirName: s.dirName || s.name || s.id || 'skill',
               name: s.name || 'Skill',
               description: s.description || '',
               version: s.version || '1.0.0',
@@ -155,6 +165,9 @@ const SkillsPage: React.FC = () => {
               trusted: s.trusted !== false,
             }))
           );
+          if (Array.isArray(res.archive)) {
+            setArchiveGroups(res.archive);
+          }
         }
       }
     } catch (e) {
@@ -163,6 +176,15 @@ const SkillsPage: React.FC = () => {
       setRefreshing(false);
     }
   };
+
+  useEffect(() => {
+    const map: Record<string, boolean> = {};
+    for (const id of (settings as any)?.disabledTools || []) {
+      map[id] = true;
+    }
+    setDisabledTools(map);
+    setAllowScripts(Boolean((settings as any)?.allowSkillScripts ?? true));
+  }, [settings]);
 
   useEffect(() => {
     handleRefreshSkills();
@@ -265,6 +287,37 @@ const SkillsPage: React.FC = () => {
     }
   };
 
+  const handleRestoreArchived = async (target: string, group?: string) => {
+    if (typeof window?.api?.installSkill === 'undefined') return;
+    const key = group ? `${group}:${target}` : target;
+    setRestoringKey(key);
+    setArchiveNotice(null);
+    try {
+      const res = (await window.api.installSkill({
+        repo: target,
+        skillPath: group,
+        restoreArchive: true,
+      } as any)) as { ok: boolean; restored?: string[]; error?: string };
+      if (res?.ok) {
+        const count = res.restored?.length ?? 1;
+        setArchiveNotice({
+          ok: true,
+          text: isAr ? `تمت استعادة ${count} مهارة بنجاح` : `Restored ${count} skill(s) cleanly`,
+        });
+        await handleRefreshSkills();
+      } else {
+        setArchiveNotice({
+          ok: false,
+          text: res?.error || (isAr ? 'تعذر استعادة المهارة' : 'Failed to restore'),
+        });
+      }
+    } catch (e) {
+      setArchiveNotice({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setRestoringKey(null);
+    }
+  };
+
   const handleRemoveSkill = async (skillId: string) => {
     if (typeof window?.api?.removeInstalledSkill !== 'undefined') {
       const res = await window.api.removeInstalledSkill({ skillId });
@@ -276,26 +329,84 @@ const SkillsPage: React.FC = () => {
   };
 
   const handleToggleSkill = (skillId: string) => {
-    setInstalledSkills(prev =>
-      prev.map(s => (s.id === skillId ? { ...s, enabled: !s.enabled } : s))
+    const disabledSet = new Set<string>((settings as any)?.disabledSkills || []);
+    const target = installedSkills.find((s) => s.id === skillId);
+    const nextEnabled = target ? !target.enabled : false;
+    if (nextEnabled) {
+      disabledSet.delete(skillId);
+    } else {
+      disabledSet.add(skillId);
+    }
+    setInstalledSkills((prev) =>
+      prev.map((s) => (s.id === skillId ? { ...s, enabled: nextEnabled } : s))
     );
+    void updateSettings({ disabledSkills: Array.from(disabledSet) });
   };
 
-  const filteredSkills = installedSkills.filter(skill =>
-    skill.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    skill.description?.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const classifySkillDomain = (skill: InstalledSkill): string => {
+    const n = String(skill.name || '').toLowerCase();
+    const d = String(skill.description || '').toLowerCase();
+    if (/^(brainstorming|writing-plans|systematic-debugging|test-driven-development|verification-before-completion|ponytail|grill-me|graphify|executing-plans|subagent-driven-development|using-git-worktrees|requesting-code-review|receiving-code-review|dispatching-parallel-agents|finishing-a-development-branch|diagnosing-superpowers|using-superpowers|writing-skills|qa-review)$/.test(n)) {
+      return 'workflow';
+    }
+    if (/ffmpeg|video|reel|clip|motion|whiteboard|kdenlive|shotcut|audacity|obs|videocaptioner|openscreen|animation|vfx/.test(`${n} ${d}`)) {
+      return 'video';
+    }
+    if (/blender|3d|shader|rigging|sculpt|material|lighting|rendering|camera|geometry|retopology|uv-workflow|meshy/.test(`${n} ${d}`)) {
+      return '3d';
+    }
+    if (/impeccable|ui|ux|design|mobile|brand|banner|slides|cover|poster|gimp|krita|inkscape|style/.test(`${n} ${d}`)) {
+      return 'design';
+    }
+    if (/last30days|research|doc-coauthoring|writing|ig-|mk-|seo|campaign|copy|libreoffice|obsidian|notebooklm/.test(`${n} ${d}`)) {
+      return 'research';
+    }
+    if (n.startsWith('cli-anything-')) {
+      return 'automation';
+    }
+    return 'other';
+  };
+
+  const domainTabs = [
+    { id: 'all', ar: 'الكل', en: 'All' },
+    { id: 'workflow', ar: 'التخطيط والجودة', en: 'Workflow' },
+    { id: 'design', ar: 'التصميم والواجهة', en: 'UI & Design' },
+    { id: 'video', ar: 'الفيديو والمونتاج', en: 'Video' },
+    { id: '3d', ar: '3D و Blender', en: '3D & Blender' },
+    { id: 'research', ar: 'البحث والتسويق', en: 'Research & Marketing' },
+    { id: 'automation', ar: 'أتمتة البرامج', en: 'CLI Apps' },
+    { id: 'other', ar: 'متخصصة', en: 'Other' },
+  ];
+
+  const domainCounts = installedSkills.reduce<Record<string, number>>((acc, sk) => {
+    const dom = classifySkillDomain(sk);
+    acc[dom] = (acc[dom] || 0) + 1;
+    acc.all = (acc.all || 0) + 1;
+    return acc;
+  }, { all: 0 });
+
+  const filteredSkills = installedSkills.filter(skill => {
+    const matchesSearch =
+      skill.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      skill.description?.toLowerCase().includes(searchQuery.toLowerCase());
+    if (!matchesSearch) return false;
+    return skillDomain === 'all' || classifySkillDomain(skill) === skillDomain;
+  });
 
   return (
     <div style={{ display: 'grid', gap: 'var(--space-4)' }}>
       {/* Library Sub-navigation */}
-      <div style={{ display: 'flex', gap: 20, borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
+      <div className="tabs" style={{ display: 'flex', gap: 20, borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
         {(
           [
             { id: 'skills', ar: 'المهارات', en: 'Skills' },
+            {
+              id: 'archive',
+              ar: `الأرشيف (${archiveGroups.reduce((n, g) => n + g.skills.length, 0)})`,
+              en: `Archive (${archiveGroups.reduce((n, g) => n + g.skills.length, 0)})`,
+            },
             { id: 'explore', ar: 'المستكشف', en: 'Explore' },
             { id: 'tools', ar: 'الأدوات', en: 'Tools' },
-            { id: 'browser', ar: 'المتصفح', en: 'Browser' },
           ] as const
         ).map(tab => {
           const active = activeTab === tab.id;
@@ -424,17 +535,19 @@ const SkillsPage: React.FC = () => {
                   position: 'relative',
                 }}
               >
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: 3,
-                    insetInlineEnd: allowScripts ? 3 : 23,
-                    width: 18,
-                    height: 18,
-                    borderRadius: '50%',
-                    background: '#fff',
-                  }}
-                />
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: 3,
+                        insetInlineEnd: 3,
+                        transform: allowScripts ? 'translateX(0px)' : 'translateX(20px)',
+                        width: 18,
+                        height: 18,
+                        borderRadius: '50%',
+                        background: allowScripts ? 'var(--on-primary)' : 'var(--surface)',
+                        transition: 'transform 160ms var(--ease)',
+                      }}
+                    />
               </button>
             </div>
           </div>
@@ -476,8 +589,8 @@ const SkillsPage: React.FC = () => {
                     desc: isAr
                       ? 'لتجميع الإطارات إلى فيديو ومكساج الصوت.'
                       : 'For video frame assembly and audio mixing.',
-                    badge: runtime.ffmpeg || (isAr ? 'مدمج' : 'Bundled'),
-                    ok: true,
+                    badge: runtime.ffmpeg || runtime.systemFfmpeg || (isAr ? 'غير متاح' : 'Not found'),
+                    ok: Boolean(runtime.ffmpeg || runtime.systemFfmpeg),
                   },
                   {
                     titleAr: 'Python',
@@ -521,6 +634,30 @@ const SkillsPage: React.FC = () => {
             />
           </div>
 
+          {/* Domain Category Filter */}
+          <div className="chips" role="group" aria-label={isAr ? 'تصنيف المهارات' : 'Skill Categories'} style={{ gap: 6 }}>
+            {domainTabs.map((tab) => {
+              const count = domainCounts[tab.id] || 0;
+              if (tab.id !== 'all' && count === 0) return null;
+              const active = skillDomain === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`chip ${active ? 'active' : ''}`}
+                  aria-pressed={active}
+                  onClick={() => setSkillDomain(tab.id)}
+                  style={{ height: 30, fontSize: 12, paddingInline: 10, whiteSpace: 'nowrap' }}
+                >
+                  <span>{isAr ? tab.ar : tab.en}</span>
+                  <span className="muted ltr" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums' }}>
+                    ({count})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           {/* Installed Skills Grid */}
           <div className="section-title">
             <span>{t('installed')} ({filteredSkills.length})</span>
@@ -559,18 +696,19 @@ const SkillsPage: React.FC = () => {
                     <strong className="ltr" style={{ minWidth: 0, overflowWrap: 'anywhere', flex: '1 1 140px' }}>
                       {skill.name}
                     </strong>
-                    <div className="row wrap" style={{ gap: '6px', flexShrink: 0 }}>
+                    <div className="row wrap" style={{ gap: '6px', minWidth: 0, maxWidth: '100%' }}>
                       {isUntrusted ? (
                         <>
-                          <span className="badge warn">
+                          <span className="badge warn" style={{ whiteSpace: 'normal', lineHeight: 1.3 }}>
                             {isAr ? 'غير موثوق - راجعها قبل الاستخدام' : 'untrusted - review it before use'}
                           </span>
                           <button
                             type="button"
                             className="btn sm warn"
+                            style={{ whiteSpace: 'normal' }}
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleOpenTrustDialog(skill.id);
+                              handleOpenTrustDialog(skill.dirName || skill.id);
                             }}
                           >
                             {isAr ? 'الثقة بهذه المهارة' : 'Trust this skill'}
@@ -590,6 +728,18 @@ const SkillsPage: React.FC = () => {
                         title={skill.enabled ? t('unstar_skill') : t('star_skill')}
                       >
                         {skill.enabled ? <StarOff size={14} /> : <Star size={14} />}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn icon sm ghost"
+                        aria-label={isAr ? `حذف ${skill.name}` : `Remove ${skill.name}`}
+                        title={isAr ? 'حذف المهارة' : 'Remove skill'}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleRemoveSkill(skill.dirName || skill.id);
+                        }}
+                      >
+                        <Trash2 size={14} />
                       </button>
                     </div>
                   </div>
@@ -641,6 +791,123 @@ const SkillsPage: React.FC = () => {
             </div>
           )}
         </>
+      )}
+
+      {activeTab === 'archive' && (
+        <div style={{ display: 'grid', gap: 16 }}>
+          <div className="page-head">
+            <div>
+              <h1>{isAr ? 'أرشيف المهارات' : 'Skills Archive'}</h1>
+              <p className="subtitle">
+                {isAr
+                  ? 'المهارات المؤرشفة معزولة عن التفعيل التلقائي ولا تستهلك من السياق. يمكنك استعادة أي مجموعة أو مهارة بنقرة واحدة.'
+                  : 'Archived skills stay isolated from active runs and can be restored anytime with 1 click.'}
+              </p>
+            </div>
+            <button type="button" className="btn ghost sm" onClick={handleRefreshSkills} disabled={refreshing}>
+              <RefreshCw size={14} className={refreshing ? 'spin' : ''} />
+              <span>{t('refresh')}</span>
+            </button>
+          </div>
+
+          {archiveNotice && (
+            <div className={`notice ${archiveNotice.ok ? 'ok' : 'bad'}`}>
+              <span>{archiveNotice.text}</span>
+            </div>
+          )}
+
+          {archiveGroups.length === 0 ? (
+            <div className="card empty">
+              <div className="icon">
+                <Wrench size={22} />
+              </div>
+              <h3>{isAr ? 'لا توجد مهارات مؤرشفة' : 'No archived skills'}</h3>
+              <p className="muted">
+                {isAr ? 'أي مهارة تنقلها إلى مجلد _archive ستظهر هنا للاستعادة.' : 'Skills moved under _archive appear here for restore.'}
+              </p>
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gap: 14 }}>
+              {archiveGroups.map((group) => {
+                const groupKey = `__group__:${group.group}`;
+                const groupBusy = restoringKey === groupKey;
+                return (
+                  <div key={group.group} className="card pad-lg" style={{ display: 'grid', gap: 12 }}>
+                    <div className="row between wrap" style={{ gap: 10 }}>
+                      <div className="row" style={{ gap: 8 }}>
+                        <strong className="ltr">{group.group}</strong>
+                        <span className="badge" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                          {group.skills.length}
+                        </span>
+                      </div>
+                      {group.group !== 'ungrouped' && (
+                        <button
+                          type="button"
+                          className="btn sm primary"
+                          disabled={groupBusy || Boolean(restoringKey)}
+                          onClick={() => handleRestoreArchived(group.group, '__group__')}
+                        >
+                          <RotateCcw size={13} />
+                          <span>{groupBusy ? (isAr ? 'جاري الاستعادة...' : 'Restoring...') : isAr ? 'استعادة المجموعة' : 'Restore Group'}</span>
+                        </button>
+                      )}
+                    </div>
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))',
+                        gap: 10,
+                      }}
+                    >
+                      {group.skills.map((sk) => {
+                        const itemKey = `${group.group}:${sk.dirName}`;
+                        return (
+                          <div
+                            key={itemKey}
+                            className="card"
+                            style={{ padding: 10, display: 'grid', gap: 6, minWidth: 0, background: 'var(--surface-2)' }}
+                          >
+                            <div className="row between" style={{ gap: 8, minWidth: 0 }}>
+                              <strong className="ltr small" style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
+                                {sk.name}
+                              </strong>
+                              <button
+                                type="button"
+                                className="btn ghost sm"
+                                disabled={Boolean(restoringKey)}
+                                onClick={() => handleRestoreArchived(sk.dirName, group.group)}
+                                style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                              >
+                                <RotateCcw size={12} />
+                                <span>{isAr ? 'استعادة' : 'Restore'}</span>
+                              </button>
+                            </div>
+                            {sk.description && (
+                              <p
+                                className="small muted"
+                                dir="auto"
+                                style={{
+                                  margin: 0,
+                                  overflowWrap: 'anywhere',
+                                  display: '-webkit-box',
+                                  WebkitLineClamp: 2,
+                                  WebkitBoxOrient: 'vertical',
+                                  overflow: 'hidden',
+                                }}
+                              >
+                                {sk.description}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
 
       {activeTab === 'explore' && (
@@ -696,6 +963,22 @@ const SkillsPage: React.FC = () => {
             </button>
           </div>
 
+          <div className="row wrap" style={{ gap: 6 }}>
+            {['skills', 'agent', 'video', 'seo', 'design', 'automation', 'mcp'].map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                className={`chip ${repoQuery.toLowerCase() === tag ? 'active' : ''}`}
+                onClick={() => {
+                  setRepoQuery(tag);
+                  handleSearchRepos(tag);
+                }}
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+
           {installNotice && (
             <div className={`notice ${installNotice.ok ? 'ok' : 'bad'}`}>
               <span>{installNotice.text}</span>
@@ -749,7 +1032,7 @@ const SkillsPage: React.FC = () => {
                                 const val = res.value as any;
                                 const files = Array.isArray(val.files) ? val.files : [];
                                 const totalSize = files.reduce((acc: number, f: any) => acc + (Number(f.size) || 0), 0);
-                                setInspectedRepo({ repo: r.repo, files, totalSize });
+                                setInspectedRepo({ repo: r.repo, files, totalSize, skillPreview: val.skillPreview });
                               }
                             }}
                           >
@@ -765,7 +1048,7 @@ const SkillsPage: React.FC = () => {
                             <span>
                               {installingRepo === r.repo
                                 ? isAr ? 'جاري التثبيت...' : 'Installing...'
-                                : isAr ? 'المهارات' : 'Install'}
+                                : isAr ? 'تثبيت' : 'Install'}
                             </span>
                           </button>
                         </div>
@@ -773,13 +1056,30 @@ const SkillsPage: React.FC = () => {
                     ))}
                   </div>
                   {inspectedRepo && (
-                    <div className="card pad-lg" style={{ display: 'grid', gap: 8 }}>
+                    <div className="card pad-lg" style={{ display: 'grid', gap: 10 }}>
                       <div className="row between">
                         <strong className="ltr">{inspectedRepo.repo}</strong>
                         <span className="small muted">
                           {inspectedRepo.files.length} {isAr ? 'ملف' : 'files'} ({inspectedRepo.totalSize || 0} bytes)
                         </span>
                       </div>
+                      {inspectedRepo.skillPreview && (
+                        <pre
+                          dir="auto"
+                          style={{
+                            margin: 0,
+                            padding: 10,
+                            borderRadius: 8,
+                            background: 'var(--bg-2, rgba(0,0,0,0.25))',
+                            maxHeight: 200,
+                            overflow: 'auto',
+                            whiteSpace: 'pre-wrap',
+                            fontSize: 12,
+                          }}
+                        >
+                          {inspectedRepo.skillPreview}
+                        </pre>
+                      )}
                       <ul className="small ltr" style={{ margin: 0, paddingInlineStart: 18, maxHeight: 160, overflow: 'auto' }}>
                         {inspectedRepo.files.slice(0, 30).map((f) => (
                           <li key={f.path}>
@@ -897,15 +1197,15 @@ const SkillsPage: React.FC = () => {
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={Boolean(settings?.autoSaveApprovals)}
-                  onClick={() => updateSettings({ autoSaveApprovals: !settings?.autoSaveApprovals })}
+                  aria-checked={Boolean(settings?.autoApproveWrites)}
+                  onClick={() => updateSettings({ autoApproveWrites: !settings?.autoApproveWrites })}
                   style={{
                     width: 44,
                     height: 24,
                     borderRadius: 999,
                     border: 'none',
                     cursor: 'pointer',
-                    background: settings?.autoSaveApprovals ? 'var(--primary)' : 'var(--surface-2)',
+                    background: settings?.autoApproveWrites ? 'var(--primary)' : 'var(--surface-2)',
                     position: 'relative',
                   }}
                 >
@@ -913,11 +1213,51 @@ const SkillsPage: React.FC = () => {
                     style={{
                       position: 'absolute',
                       top: 3,
-                      insetInlineEnd: settings?.autoSaveApprovals ? 3 : 23,
+                      insetInlineEnd: 3,
+                      transform: settings?.autoApproveWrites ? 'translateX(0px)' : 'translateX(20px)',
                       width: 18,
                       height: 18,
                       borderRadius: '50%',
-                      background: '#fff',
+                      background: settings?.autoApproveWrites ? 'var(--on-primary)' : 'var(--surface)',
+                      transition: 'transform 160ms var(--ease)',
+                    }}
+                  />
+                </button>
+              </div>
+
+            <div className="row between" style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                <div>
+                  <strong>{isAr ? 'تشغيل المهارات الموثوقة تلقائياً (SHA-256)' : 'Auto-run SHA-256 verified skills'}</strong>
+                  <div className="small muted">
+                    {isAr ? 'تشغيل سكربتات المهارات المدمجة الموقّعة مباشرة دون طلب تأكيد متكرر.' : 'Run scripts of manifest-verified built-in skills without repeated prompts.'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(settings?.autoApproveTrustedSkills)}
+                  onClick={() => updateSettings({ autoApproveTrustedSkills: !settings?.autoApproveTrustedSkills })}
+                  style={{
+                    width: 44,
+                    height: 24,
+                    borderRadius: 999,
+                    border: 'none',
+                    cursor: 'pointer',
+                    background: settings?.autoApproveTrustedSkills ? 'var(--primary)' : 'var(--surface-2)',
+                    position: 'relative',
+                  }}
+                >
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: 3,
+                      insetInlineEnd: 3,
+                      transform: settings?.autoApproveTrustedSkills ? 'translateX(0px)' : 'translateX(20px)',
+                      width: 18,
+                      height: 18,
+                      borderRadius: '50%',
+                      background: settings?.autoApproveTrustedSkills ? 'var(--on-primary)' : 'var(--surface)',
+                      transition: 'transform 160ms var(--ease)',
                     }}
                   />
                 </button>
@@ -954,9 +1294,14 @@ const SkillsPage: React.FC = () => {
                         type="button"
                         role="switch"
                         aria-checked={enabled}
-                        onClick={() =>
-                          setDisabledTools((prev) => ({ ...prev, [item.id]: enabled }))
-                        }
+                        onClick={() => {
+                          const next = { ...disabledTools, [item.id]: enabled };
+                          setDisabledTools(next);
+                          const list = Object.entries(next)
+                            .filter(([, disabled]) => disabled)
+                            .map(([k]) => k);
+                          void updateSettings({ disabledTools: list });
+                        }}
                         style={{
                           width: 44,
                           height: 24,
@@ -972,11 +1317,13 @@ const SkillsPage: React.FC = () => {
                           style={{
                             position: 'absolute',
                             top: 3,
-                            insetInlineEnd: enabled ? 3 : 23,
+                            insetInlineEnd: 3,
+                            transform: enabled ? 'translateX(0px)' : 'translateX(20px)',
                             width: 18,
                             height: 18,
                             borderRadius: '50%',
-                            background: '#fff',
+                            background: enabled ? 'var(--on-primary)' : 'var(--surface)',
+                            transition: 'transform 160ms var(--ease)',
                           }}
                         />
                       </button>
@@ -988,8 +1335,6 @@ const SkillsPage: React.FC = () => {
           ))}
         </div>
       )}
-
-      {activeTab === 'browser' && <BrowserPage />}
 
       {/* Trust Skill Confirmation Dialog */}
       {trustModal && (
@@ -1097,7 +1442,7 @@ const SkillsPage: React.FC = () => {
               </button>
               <button
                 className="btn danger"
-                onClick={() => handleRemoveSkill(selectedSkill.id)}
+                onClick={() => handleRemoveSkill(selectedSkill.dirName || selectedSkill.id)}
               >
                 {isAr ? 'إزالة' : 'Remove'}
               </button>

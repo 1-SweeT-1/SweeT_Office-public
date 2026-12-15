@@ -5,7 +5,7 @@ import { join } from 'path';
 import { readJson, writeJson, getDataDir } from './store';
 
 const CONFIG_FILE = 'config.json';
-export const CONFIG_VERSION = 13;
+export const CONFIG_VERSION = 14;
 export const DEFAULT_COMPANY_ID = 'main';
 
 // Default Arabic/English company name
@@ -17,7 +17,8 @@ const DEFAULT_COMPANY_NAME = {
 // Tool groups matching default agent roles
 const WEB_TOOLS = ['web_search', 'read_url', 'get_datetime'];
 const FILE_TOOLS = ['list_files', 'read_file', 'write_file'];
-const LEAD_TOOLS = [...WEB_TOOLS, ...FILE_TOOLS];
+const SKILL_TOOLS = ['read_skill', 'copy_skill_file', 'run_skill_script'];
+const LEAD_TOOLS = ['list_files', 'read_file', 'read_skill'];
 
 // Default Arabic/English department names (7 departments)
 const DEFAULT_DEPARTMENTS: Department[] = [
@@ -103,7 +104,8 @@ const DEFAULT_AGENTS: Agent[] = [
       'github_search',
       'github_read',
       'find_repos',
-      ...FILE_TOOLS
+      ...FILE_TOOLS,
+      ...SKILL_TOOLS
     ],
     skills: DEFAULT_SKILLS.assistant,
     color: '#2DD4BF',
@@ -123,7 +125,7 @@ const DEFAULT_AGENTS: Agent[] = [
     departmentId: 'executive',
     role: 'lead',
     roleId: 'ceo',
-    systemPrompt: "You lead the company. You turn a request into a clear brief, split it into assignments that play to each team member's strengths, and merge their work into one coherent deliverable. You judge work on evidence and usefulness, not on who produced it.",
+    systemPrompt: "You lead the company as an orchestrator-only coordinator. You turn a request into a clear brief, split it into assignments via delegate_task that play to each specialist team member's strengths, and merge their verified work into one coherent deliverable. You judge work on evidence and usefulness, not on who produced it.",
     tools: LEAD_TOOLS,
     color: '#14B8A6',
     enabled: true,
@@ -149,7 +151,8 @@ const DEFAULT_AGENTS: Agent[] = [
       'github_search',
       'github_read',
       'read_file',
-      'list_files'
+      'list_files',
+      ...SKILL_TOOLS
     ],
     color: '#38BDF8',
     enabled: true,
@@ -169,7 +172,7 @@ const DEFAULT_AGENTS: Agent[] = [
     role: 'specialist',
     roleId: 'analyst',
     systemPrompt: 'You are a rigorous analyst. You structure problems, weigh options against explicit criteria, show your numbers and assumptions, and end with a clear recommendation and its main risk.',
-    tools: [...WEB_TOOLS, 'read_file', 'list_files'],
+    tools: [...WEB_TOOLS, 'read_file', 'list_files', ...SKILL_TOOLS],
     skills: DEFAULT_SKILLS.analyst,
     color: '#A78BFA',
     enabled: true,
@@ -189,7 +192,7 @@ const DEFAULT_AGENTS: Agent[] = [
     role: 'specialist',
     roleId: 'engineer',
     systemPrompt: 'You are a senior software engineer. You write correct, readable, secure code with the minimum necessary complexity, explain key decisions briefly, and call out edge cases and how to test them. When asked to produce files, write them to the workspace.',
-    tools: ['read_url', 'github_search', 'github_read', 'list_files', 'read_file', 'write_file'],
+    tools: ['read_url', 'github_search', 'github_read', 'list_files', 'read_file', 'write_file', ...SKILL_TOOLS],
     color: '#F59E0B',
     enabled: true,
     createdAt: NOW_ISO,
@@ -208,7 +211,7 @@ const DEFAULT_AGENTS: Agent[] = [
     role: 'specialist',
     roleId: 'designer',
     systemPrompt: 'You are a senior visual designer who builds what you design. You deliver finished visual work as real files, never as a description of what could be made. A video (motion graphics, an explainer, a reel, an ad) is rendered to an mp4 file with your motion skill. A cover, thumbnail, poster, social image or carousel is rendered to PNG or JPG with your covers skill. Things meant to be opened in a browser (a landing page, a web page, a slide deck) you build as self-contained HTML, CSS and inline SVG with no external images, fonts or scripts. A web page is never a substitute for a video or an image: when the user asks for a video, they get an mp4 they can play and post. Your work has a clear visual hierarchy, a restrained palette, generous spacing, legible type, and correct right-to-left layout when the content is Arabic. You finish by telling the user the file names and what each contains.',
-    tools: ['read_url', 'web_search', 'stock_footage', 'kie_generate', 'kie_upload', ...FILE_TOOLS],
+    tools: ['read_url', 'web_search', 'stock_footage', 'kie_generate', 'kie_upload', ...FILE_TOOLS, ...SKILL_TOOLS],
     skills: DEFAULT_SKILLS.designer,
     color: '#E879F9',
     enabled: true,
@@ -228,7 +231,7 @@ const DEFAULT_AGENTS: Agent[] = [
     role: 'specialist',
     roleId: 'writer',
     systemPrompt: 'You are a professional writer and editor. You write clear, specific, well-structured text in the voice the audience expects, cut filler, and keep facts exactly as given to you. In Arabic you write natural modern Arabic, not translated-sounding text.',
-    tools: ['read_url', 'read_file', 'list_files', 'write_file'],
+    tools: ['read_url', 'read_file', 'list_files', 'write_file', ...SKILL_TOOLS],
     skills: DEFAULT_SKILLS.writer,
     color: '#F472B6',
     enabled: true,
@@ -248,7 +251,7 @@ const DEFAULT_AGENTS: Agent[] = [
     role: 'specialist',
     roleId: 'marketer',
     systemPrompt: 'You are a marketing strategist. You define the audience, the single core message, positioning against alternatives, and a practical channel plan with measurable goals. You prefer specific, testable ideas over generic advice.',
-    tools: [...WEB_TOOLS, 'youtube_transcript'],
+    tools: [...WEB_TOOLS, 'youtube_transcript', ...SKILL_TOOLS],
     skills: DEFAULT_SKILLS.marketer,
     color: '#FB923C',
     enabled: true,
@@ -268,7 +271,7 @@ const DEFAULT_AGENTS: Agent[] = [
     role: 'reviewer',
     roleId: 'critic',
     systemPrompt: 'You are a demanding but fair reviewer. You look for errors, weak reasoning, missing pieces and unclear writing, and for each problem you propose a concrete fix. You do not praise for the sake of it, and you do not invent problems.',
-    tools: [],
+    tools: ['list_files', 'read_file', 'view_image', 'read_skill'],
     skills: DEFAULT_SKILLS.critic,
     color: '#F87171',
     enabled: true,
@@ -288,7 +291,7 @@ const DEFAULT_AGENTS: Agent[] = [
     role: 'reviewer',
     roleId: 'factchecker',
     systemPrompt: 'You are a fact checker. You pick out the factual claims, numbers, names and dates in a piece of work and verify the important ones against sources. You label each as confirmed, wrong (with the correction and source) or unverifiable.',
-    tools: [...WEB_TOOLS],
+    tools: [...WEB_TOOLS, 'list_files', 'read_file', 'read_skill'],
     color: '#4ADE80',
     enabled: true,
     createdAt: NOW_ISO,
@@ -401,6 +404,7 @@ export interface AppSettings {
   maxToolIterations?: number;
   allowSkillScripts?: boolean;
   autoApproveWrites?: boolean;
+  autoApproveTrustedSkills?: boolean;
   disabledTools?: string[];
   disabledSkills?: string[];
   workspaceDir?: string;
@@ -535,6 +539,8 @@ const VALID_TOOL_IDS = new Set<string>([
   'copy_skill_file',
   'run_skill_script',
   'get_datetime',
+  'delegate_task',
+  'run_command',
 ]);
 
 function normalizeToolIdList(
@@ -628,6 +634,43 @@ export function migrateDefaultCompanyId(config: Config): Config {
   };
 }
 
+/**
+ * Equip legacy agents (< v14) with skill tools and raise legacy default maxToolIterations (6 -> 12).
+ */
+function migrateAgentSkillTools(config: Config, prevVersion?: number): Config {
+  if (typeof prevVersion === 'number' && prevVersion >= 14) return config;
+
+  const mergeTools = (existing: string[] | undefined, additions: string[]): string[] => {
+    const out = Array.isArray(existing) ? [...existing] : [];
+    for (const t of additions) {
+      if (!out.includes(t)) out.push(t);
+    }
+    return out;
+  };
+
+  const agents = (config.agents || []).map((a) => {
+    if (a.role === 'reviewer') {
+      const additions = a.id === 'critic'
+        ? ['list_files', 'read_file', 'view_image', 'read_skill']
+        : ['list_files', 'read_file', 'read_skill'];
+      return { ...a, tools: mergeTools(a.tools, additions) };
+    }
+    return { ...a, tools: mergeTools(a.tools, SKILL_TOOLS) };
+  });
+
+  const currentIter = config.settings?.maxToolIterations;
+  const maxToolIterations = !currentIter || currentIter === 6 ? 12 : currentIter;
+
+  return {
+    ...config,
+    agents,
+    settings: {
+      ...config.settings,
+      maxToolIterations
+    }
+  };
+}
+
 // Load configuration with defaults
 export function loadConfig(): Config {
   const raw = readJson<Partial<Config>>(CONFIG_FILE, {}) || {};
@@ -651,7 +694,40 @@ export function loadConfig(): Config {
     }
   };
 
-  return migrateToolIds(migrateDefaultCompanyId(loaded));
+  return migrateTeamRolesAndTools(
+    migrateAgentSkillTools(
+      migrateToolIds(migrateDefaultCompanyId(loaded)),
+      raw.configVersion
+    )
+  );
+}
+
+function migrateTeamRolesAndTools(config: Config): Config {
+  const mergeTools = (existing: string[] | undefined, additions: string[]): string[] => {
+    const out = Array.isArray(existing) ? [...existing] : [];
+    for (const t of additions) {
+      if (!out.includes(t)) out.push(t);
+    }
+    return out;
+  };
+  return {
+    ...config,
+    agents: (config.agents || []).map((a) => {
+      if (a.id === 'ceo' || a.role === 'lead') {
+        return { ...a, tools: ['delegate_task', 'list_files', 'read_file', 'read_skill'] };
+      }
+      if (a.id === 'engineer') {
+        return { ...a, tools: mergeTools(a.tools, ['run_command']) };
+      }
+      if (a.id === 'critic') {
+        return { ...a, tools: mergeTools(a.tools, ['list_files', 'read_file', 'view_image']) };
+      }
+      if (a.id === 'factchecker') {
+        return { ...a, tools: mergeTools(a.tools, ['list_files', 'read_file']) };
+      }
+      return a;
+    }),
+  };
 }
 
 /**
@@ -704,6 +780,7 @@ export function createDefaultSettings(): AppSettings {
     maxToolIterations: 6,
     allowSkillScripts: false,
     autoApproveWrites: false,
+    autoApproveTrustedSkills: true,
     disabledTools: [],
     disabledSkills: []
   };

@@ -249,10 +249,12 @@ const PROVIDER_PRESETS: PresetDef[] = [
 ];
 
 const TOOL_KEYS = [
-  { id: 'kie', name: 'Kie.ai', descAr: 'توليد صور وفيديو بالذكاء الاصطناعي', descEn: 'AI image & video generation' },
-  { id: 'pexels', name: 'Pexels', descAr: 'صور ومقاطع مجانية للعروض', descEn: 'Stock photos & videos' },
+  { id: 'brave', name: 'Brave Search', descAr: 'بحث ويب سريع وموثوق (اختياري — DuckDuckGo يعمل مجاناً)', descEn: 'Fast web search API (optional — DuckDuckGo works free)' },
   { id: 'tavily', name: 'Tavily', descAr: 'بحث ويب عميق للوكلاء', descEn: 'Deep web search for agents' },
-  { id: 'brave', name: 'Brave Search', descAr: 'بحث ويب سريع وموثوق', descEn: 'Fast web search API' },
+  { id: 'serper', name: 'Serper (Google)', descAr: 'نتائج بحث Google السريعة للوكلاء', descEn: 'Google search results API for agents' },
+  { id: 'github', name: 'GitHub Token', descAr: 'رفع سقف فحص المستودعات وتثبيت المهارات', descEn: 'Higher GitHub rate limits for repo explorer & skills' },
+  { id: 'pexels', name: 'Pexels', descAr: 'صور ومقاطع مجانية للعروض', descEn: 'Stock photos & videos' },
+  { id: 'kie', name: 'Kie.ai', descAr: 'توليد صور وفيديو بالذكاء الاصطناعي', descEn: 'AI image & video generation' },
 ];
 
 export default function ModelsPage() {
@@ -266,6 +268,7 @@ export default function ModelsPage() {
     removeProvider,
     setProviderKey,
     updateSettings,
+    saveAgent,
     loadState,
   } = useAppStore();
 
@@ -274,6 +277,8 @@ export default function ModelsPage() {
 
   const [activeTab, setActiveTab] = useState<VaultTab>('vault');
   const [registrySearch, setRegistrySearch] = useState('');
+  const [applyingAllFor, setApplyingAllFor] = useState<string | null>(null);
+  const [appliedAllMsg, setAppliedAllMsg] = useState<Record<string, string>>({});
   const [editingKeyFor, setEditingKeyFor] = useState<Record<string, boolean>>({});
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
   const [baseUrlDrafts, setBaseUrlDrafts] = useState<Record<string, string>>({});
@@ -281,6 +286,7 @@ export default function ModelsPage() {
   const [toolKeyDrafts, setToolKeyDrafts] = useState<Record<string, string>>({});
   const [toolKeySaved, setToolKeySaved] = useState<Record<string, boolean>>({});
   const [toolKeyTestResult, setToolKeyTestResult] = useState<Record<string, { ok: boolean; msg: string }>>({});
+  const [showToolKeys, setShowToolKeys] = useState(false);
 
   useEffect(() => {
     window.api?.getState?.().then((res: any) => {
@@ -336,6 +342,36 @@ export default function ModelsPage() {
     }
   };
 
+  const handleApplyToAllAgents = async (provider: any) => {
+    const rawModel = String(provider?.defaultModel || provider?.models?.[0] || '').trim();
+    const cleanModel = /generativelanguage\.googleapis\.com/i.test(String(provider?.baseUrl || ''))
+      ? rawModel.replace(/^models\//i, '')
+      : rawModel;
+    if (!provider?.id || !cleanModel) return;
+    setApplyingAllFor(provider.id);
+    try {
+      for (const ag of agents) {
+        await saveAgent({ ...ag, providerId: provider.id, model: cleanModel });
+      }
+      await loadState();
+      setAppliedAllMsg((prev) => ({
+        ...prev,
+        [provider.id]: isAr
+          ? `تم التطبيق على ${agents.length} موظف (${cleanModel})`
+          : `Applied to ${agents.length} agents (${cleanModel})`,
+      }));
+      setTimeout(() => {
+        setAppliedAllMsg((prev) => {
+          const next = { ...prev };
+          delete next[provider.id];
+          return next;
+        });
+      }, 4000);
+    } finally {
+      setApplyingAllFor(null);
+    }
+  };
+
   const handleTest = async (providerId: string, full: boolean) => {
     setTestingState(prev => ({ ...prev, [providerId]: full ? 'full' : 'quick' }));
     try {
@@ -357,13 +393,16 @@ export default function ModelsPage() {
   const handleTestToolKey = async (toolId: string) => {
     try {
       const res = await window.api?.testToolKey?.({ tool: toolId });
+      const hasSaved = Boolean(res?.ok && res?.value);
       setToolKeyTestResult(prev => ({
         ...prev,
         [toolId]: {
-          ok: Boolean(res?.ok),
-          msg: res?.ok
-            ? (isAr ? 'يعمل' : 'OK')
-            : (typeof res?.error === 'string' ? res.error : (res?.error as any)?.message) || (isAr ? 'فشل الاختبار' : 'Failed'),
+          ok: hasSaved,
+          msg: hasSaved
+            ? (isAr ? 'محفوظ وجاهز' : 'Configured')
+            : (typeof res?.error === 'string'
+                ? res.error
+                : (res?.error as any)?.message || (isAr ? 'لا يوجد مفتاح محفوظ' : 'No key saved')),
         },
       }));
     } catch (e: any) {
@@ -407,7 +446,7 @@ export default function ModelsPage() {
   }, [uniqueProviders, registrySearch]);
 
   return (
-    <div style={{ padding: '24px', maxWidth: 1120, marginInline: 'auto', display: 'grid', gap: '20px' }}>
+    <div style={{ maxWidth: 1120, marginInline: 'auto', display: 'grid', gap: '20px' }}>
       {/* Sub-navigation (Keys / Model Registry / Usage) */}
       <div style={{ display: 'flex', gap: 20, borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
         {(
@@ -545,12 +584,6 @@ export default function ModelsPage() {
                           <span className="badge warn">{isAr ? 'بدون مفتاح' : 'No key'}</span>
                         )}
                       </div>
-
-                      {baseUrlVal && (
-                        <div className="small muted ltr" style={{ overflowWrap: 'anywhere' }}>
-                          URL: {baseUrlVal}
-                        </div>
-                      )}
 
                       <div className="line">
                         {preset?.keyUrl && (
@@ -727,8 +760,26 @@ export default function ModelsPage() {
                       </span>
                     </label>
 
-                    {/* Test Connection & Full Test buttons */}
-                    <div className="line" style={{ justifyContent: 'flex-end' }}>
+                    {/* Apply to All Agents + Test Connection & Full Test buttons */}
+                    <div className="line" style={{ justifyContent: 'flex-end', flexWrap: 'wrap', gap: 6 }}>
+                      {appliedAllMsg[provider.id] && (
+                        <span style={{ fontSize: 11, color: 'var(--success, #22c55e)', marginInlineEnd: 'auto' }}>
+                          ✓ {appliedAllMsg[provider.id]}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className="btn primary sm"
+                        disabled={Boolean(applyingAllFor)}
+                        onClick={() => handleApplyToAllAgents(provider)}
+                        title={isAr ? 'تعيين هذا المزود والموديل الافتراضي لكل الموظفين دفعة واحدة' : 'Assign this provider & default model to all agents'}
+                      >
+                        <span>
+                          {applyingAllFor === provider.id
+                            ? isAr ? 'جاري التطبيق...' : 'Applying...'
+                            : isAr ? 'تطبيق على كل الموظفين' : 'Apply to all agents'}
+                        </span>
+                      </button>
                       <button
                         type="button"
                         className="btn sm"
@@ -768,7 +819,7 @@ export default function ModelsPage() {
             <div className="section-title">
               <h2>{isAr ? 'أضف شركة' : 'Add Provider'}</h2>
             </div>
-            <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10 }}>
+            <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 10 }}>
               {PROVIDER_PRESETS.map(preset => {
                 const added = uniqueProviders.some(p => p.id === preset.id);
                 return (
@@ -778,7 +829,7 @@ export default function ModelsPage() {
                     className="preset"
                     disabled={added}
                     onClick={() => handleAddPreset(preset)}
-                    style={{ opacity: added ? 0.5 : 1 }}
+                    style={{ opacity: added ? 0.5 : 1, minWidth: 0 }}
                   >
                     <span
                       style={{
@@ -789,7 +840,7 @@ export default function ModelsPage() {
                         flexShrink: 0,
                       }}
                     />
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <span style={{ flex: 1, textAlign: 'start', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {preset.name}
                     </span>
                     {preset.free && !added && (
@@ -809,57 +860,74 @@ export default function ModelsPage() {
             </div>
           </div>
 
-          {/* Tool & Media Keys */}
-          <div style={{ display: 'grid', gap: 12 }}>
-            <div className="section-title">
-              <h2>{isAr ? 'مفاتيح الأدوات والبحث (اختياري)' : 'Tool & Search Keys (Optional)'}</h2>
-            </div>
-            <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 12 }}>
-              {TOOL_KEYS.map(tk => (
-                <div key={tk.id} className="card pad-lg" style={{ display: 'grid', gap: 8 }}>
-                  <div className="line" style={{ justifyContent: 'space-between' }}>
-                    <strong>{tk.name}</strong>
-                    {toolKeySaved[tk.id] && (
-                      <span className="badge ok">{isAr ? 'محفوظ' : 'Saved'}</span>
+          {/* Tool & Media Keys (Collapsible Optional Accordion) */}
+          <div className="card pad-lg" style={{ display: 'grid', gap: 12 }}>
+            <button
+              type="button"
+              className="row between"
+              onClick={() => setShowToolKeys(v => !v)}
+              aria-expanded={showToolKeys}
+              style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, width: '100%' }}
+            >
+              <div style={{ textAlign: 'start' }}>
+                <strong>{isAr ? 'مفاتيح الأدوات والبحث (اختياري)' : 'Tool & Search Keys (Optional)'}</strong>
+                <div className="small muted">
+                  {isAr
+                    ? 'البحث والمهارات تعمل مجاناً بدون مفاتيح — أضف مفاتيح إضافية هنا فقط عند الحاجة.'
+                    : 'Search and skills work without keys — add optional APIs here if desired.'}
+                </div>
+              </div>
+              <span className="badge">{showToolKeys ? (isAr ? 'إخفاء' : 'Hide') : (isAr ? 'إظهار' : 'Show')}</span>
+            </button>
+
+            {showToolKeys && (
+              <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 12 }}>
+                {TOOL_KEYS.map(tk => (
+                  <div key={tk.id} className="card pad-lg" style={{ display: 'grid', gap: 8 }}>
+                    <div className="line" style={{ justifyContent: 'space-between' }}>
+                      <strong>{tk.name}</strong>
+                      {toolKeySaved[tk.id] && (
+                        <span className="badge ok">{isAr ? 'محفوظ' : 'Saved'}</span>
+                      )}
+                    </div>
+                    <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
+                      {isAr ? tk.descAr : tk.descEn}
+                    </span>
+                    <div className="key-form">
+                      <input
+                        type="password"
+                        className="input"
+                        dir="ltr"
+                        value={toolKeyDrafts[tk.id] ?? ''}
+                        onChange={e =>
+                          setToolKeyDrafts(prev => ({ ...prev, [tk.id]: e.target.value }))
+                        }
+                        placeholder={toolKeySaved[tk.id] ? '••••••••' : 'API Key'}
+                      />
+                      <button
+                        type="button"
+                        className="btn primary sm"
+                        onClick={() => handleSaveToolKey(tk.id)}
+                      >
+                        {isAr ? 'حفظ' : 'Save'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn ghost sm"
+                        onClick={() => handleTestToolKey(tk.id)}
+                      >
+                        {isAr ? 'اختبار' : 'Test'}
+                      </button>
+                    </div>
+                    {toolKeyTestResult[tk.id] && (
+                      <span className={toolKeyTestResult[tk.id].ok ? 'badge ok' : 'badge bad'}>
+                        {toolKeyTestResult[tk.id].msg}
+                      </span>
                     )}
                   </div>
-                  <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
-                    {isAr ? tk.descAr : tk.descEn}
-                  </span>
-                  <div className="key-form">
-                    <input
-                      type="password"
-                      className="input"
-                      dir="ltr"
-                      value={toolKeyDrafts[tk.id] ?? ''}
-                      onChange={e =>
-                        setToolKeyDrafts(prev => ({ ...prev, [tk.id]: e.target.value }))
-                      }
-                      placeholder={toolKeySaved[tk.id] ? '••••••••' : 'API Key'}
-                    />
-                    <button
-                      type="button"
-                      className="btn primary sm"
-                      onClick={() => handleSaveToolKey(tk.id)}
-                    >
-                      {isAr ? 'حفظ' : 'Save'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn ghost sm"
-                      onClick={() => handleTestToolKey(tk.id)}
-                    >
-                      {isAr ? 'اختبار' : 'Test'}
-                    </button>
-                  </div>
-                  {toolKeyTestResult[tk.id] && (
-                    <span className={toolKeyTestResult[tk.id].ok ? 'badge ok' : 'badge bad'}>
-                      {toolKeyTestResult[tk.id].msg}
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </>
       )}

@@ -3,11 +3,12 @@
  * Fetches/caches repo index, inspects repos, and safely installs skills
  */
 import { join, basename, dirname } from 'path';
-import { readdirSync, mkdirSync, writeFileSync, renameSync, mkdtempSync, statSync } from 'fs';
+import { readdirSync, mkdirSync, writeFileSync, renameSync, statSync } from 'fs';
 import { getDataDir, resolveEffectiveWorkspaceDir } from './store';
 import { writeSkillManifest, inspectSkillFiles } from './tools/skills';
 import { resolveSafePath } from './tools/files';
 import { safeFetch } from './tools/net';
+import { getSecret } from './vault';
 import { rmSync } from 'fs';
 
 // Starwire index URL
@@ -42,7 +43,10 @@ interface StarwireRepo {
   full_name?: string;
   repo?: string;
   url?: string;
+  line?: string;
   description?: string;
+  area?: string;
+  subarea?: string;
   language?: string;
   topics?: string[];
   category?: string;
@@ -50,6 +54,7 @@ interface StarwireRepo {
   forks?: number;
   lastCommit?: string;
   skills?: string[];
+  skillLike?: boolean;
 }
 
 interface RepoSearchOptions {
@@ -69,6 +74,25 @@ interface RepoInfo {
   forks: number;
   skills: string[];
   lastCommit?: string;
+  source?: 'starwire' | 'github';
+  files?: Array<{ path: string; size?: number }>;
+  skillPreview?: string;
+}
+
+function githubHeaders(accept = 'application/vnd.github.v3+json'): Record<string, string> {
+  const headers: Record<string, string> = {
+    'User-Agent': 'SweeT-Office/1.0',
+    'Accept': accept,
+  };
+  try {
+    const token = getSecret('tool:github') || process.env.GITHUB_TOKEN;
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+  } catch {
+    // ignore vault unavailable in unit tests
+  }
+  return headers;
 }
 
 /**
@@ -78,19 +102,27 @@ interface RepoInfo {
  * @returns The fetched content as text
  */
 export async function starwireFetch(url: string, maxAge = 300000): Promise<string> {
-  // Check cache first
+  // Check cache first (ignore empty caches so broken/empty files auto-heal)
   const now = Date.now();
   const cacheFile = join(getDataDir(), STARWIRE_CACHE_FILE);
 
-  if (starwireCache && (now - cacheTimestamp) < maxAge) {
+  if (starwireCache && starwireCache.repos.length > 0 && (now - cacheTimestamp) < maxAge) {
     return JSON.stringify(starwireCache);
   }
 
   // Try to read from disk cache
   try {
-    const cached = JSON.parse(require('fs').readFileSync(cacheFile, 'utf-8')) as StarwireIndex;
+    const rawCached = JSON.parse(require('fs').readFileSync(cacheFile, 'utf-8')) as StarwireIndex | StarwireRepo[];
+    const cachedRepos = Array.isArray(rawCached) ? rawCached : (rawCached?.repos || []);
     const fileTime = statSync(cacheFile).mtime.getTime();
-    if ((now - fileTime) < maxAge) {
+    if (cachedRepos.length > 0 && (now - fileTime) < maxAge) {
+      const cached: StarwireIndex = Array.isArray(rawCached)
+        ? { repos: cachedRepos.map(r => normalizeRepo(r)), categories: {}, lastUpdated: fileTime }
+        : {
+            repos: cachedRepos.map(r => normalizeRepo(r)),
+            categories: rawCached.categories || {},
+            lastUpdated: rawCached.lastUpdated,
+          };
       starwireCache = cached;
       cacheTimestamp = fileTime;
       return JSON.stringify(cached);
@@ -113,25 +145,43 @@ export async function starwireFetch(url: string, maxAge = 300000): Promise<strin
 
   const content = await response.text();
 
-  // Parse and validate JSON
-  const data = JSON.parse(content) as Partial<StarwireIndex>;
+  // Parse and validate JSON (Starwire repos.json is a top-level array or { repos, categories })
+  const data = JSON.parse(content) as Partial<StarwireIndex> | StarwireRepo[];
+  const rawRepos = Array.isArray(data) ? data : (data.repos || []);
+  const repos = rawRepos.map(r => normalizeRepo(r));
+  const categories: Record<string, string[]> = (!Array.isArray(data) && data.categories) ? { ...data.categories } : {};
+  if (Object.keys(categories).length === 0) {
+    for (const r of repos) {
+      if (r.category && r.repo) {
+        if (!categories[r.category]) categories[r.category] = [];
+        categories[r.category].push(r.repo);
+      }
+    }
+  }
 
   // Normalize to full StarwireIndex format
   const normalized: StarwireIndex = {
-    repos: (data.repos || []).map(r => normalizeRepo(r)),
-    categories: data.categories || {},
-    lastUpdated: data.lastUpdated
+    repos,
+    categories,
+    lastUpdated: Array.isArray(data) ? now : (data.lastUpdated ?? now)
   };
 
-  // Update memory cache
-  starwireCache = normalized;
-  cacheTimestamp = now;
+  // Only persist non-empty results so we never lock in an empty cache
+  if (repos.length > 0) {
+    starwireCache = normalized;
+    cacheTimestamp = now;
 
-  // Write to disk cache atomically
-  mkdirSync(getDataDir(), { recursive: true });
-  const tempPath = join(mkdtempSync(join(require('os').tmpdir(), 'sweet-cache-')), 'starwire.json');
-  writeFileSync(tempPath, JSON.stringify(normalized), 'utf-8');
-  renameSync(tempPath, cacheFile);
+    // Write to disk cache atomically on the same filesystem to avoid EXDEV across drives
+    mkdirSync(dirname(cacheFile), { recursive: true });
+    const tempPath = `${cacheFile}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+    try {
+      writeFileSync(tempPath, JSON.stringify(normalized), 'utf-8');
+      renameSync(tempPath, cacheFile);
+    } catch (err) {
+      try { rmSync(tempPath, { force: true }); } catch {}
+      throw err;
+    }
+  }
 
   return JSON.stringify(normalized);
 }
@@ -148,14 +198,18 @@ function normalizeRepo(repo: Partial<StarwireRepo>): StarwireRepo {
     full_name: fullName,
     repo: fullName,
     url: repo.url || `https://github.com/${fullName}`,
-    description: repo.description || '',
+    line: repo.line,
+    description: repo.description || repo.line || '',
+    area: repo.area,
+    subarea: repo.subarea,
     language: repo.language,
     topics: repo.topics || [],
     category: repo.category,
     stars: repo.stars || 0,
     forks: repo.forks || 0,
     lastCommit: repo.lastCommit,
-    skills: repo.skills || []
+    skills: repo.skills || [],
+    skillLike: repo.skillLike,
   };
 }
 
@@ -226,28 +280,43 @@ export async function searchRepos(
     );
   }
 
-  // Filter by query words if specified (matching repo, name, line, description, topics, skills)
+  // Filter & score by query words (findskills-style: name/repo match > skill relevance > stars)
   const words = rawQuery.toLowerCase().trim().split(/\s+/).filter(Boolean).slice(0, 8);
-  if (words.length > 0) {
-    repos = repos.filter(r => {
-      const haystack = [
-        r.repo || '',
-        r.name || '',
-        (r as any).line || '',
-        r.description || '',
-        r.category || '',
-        r.language || '',
-        (r.topics || []).join(' '),
-        (r.skills || []).join(' '),
-      ]
-        .join(' ')
-        .toLowerCase();
-      return words.every(w => haystack.includes(w));
-    });
+  const scored: Array<{ repo: StarwireRepo; score: number }> = [];
+  for (const r of repos) {
+    const repoLower = (r.repo || '').toLowerCase();
+    const nameLower = (r.name || '').toLowerCase();
+    const haystack = [
+      repoLower,
+      nameLower,
+      (r as any).line || '',
+      r.description || '',
+      r.category || '',
+      (r as any).area || '',
+      (r as any).subarea || '',
+      r.language || '',
+      (r.topics || []).join(' '),
+      (r.skills || []).join(' '),
+    ]
+      .join(' ')
+      .toLowerCase();
+    if (words.length > 0 && !words.every(w => haystack.includes(w))) {
+      continue;
+    }
+    let score = Math.log10(Math.max(1, r.stars || 1));
+    if (r.skillLike || (r.skills && r.skills.length > 0) || (r.category || '').toLowerCase().includes('skill')) {
+      score += 5;
+    }
+    for (const w of words) {
+      if (nameLower === w || repoLower === w) score += 20;
+      else if (nameLower.includes(w) || repoLower.includes(w)) score += 8;
+    }
+    scored.push({ repo: r, score });
   }
+  scored.sort((a, b) => b.score - a.score || (b.repo.stars || 0) - (a.repo.stars || 0));
 
   // Map to output format
-  return repos.slice(0, limit).map(r => ({
+  const results = scored.slice(0, limit).map(({ repo: r }) => ({
     repo: r.repo || r.id || '',
     name: r.name || r.repo || '',
     description: r.description || (r as any).line,
@@ -258,8 +327,45 @@ export async function searchRepos(
     stars: r.stars || 0,
     forks: r.forks || 0,
     lastCommit: r.lastCommit,
-    skills: r.skills || []
+    skills: r.skills || [],
+    source: 'starwire' as const,
   })) as RepoInfo[];
+
+  // Live GitHub fallback (findskills-style) when Starwire has < 3 matches for a query
+  if (rawQuery.trim() && results.length < 3) {
+    try {
+      const ghQuery = skillsOnly ? `${rawQuery.trim()} skill OR agent-skills` : rawQuery.trim();
+      const ghUrl = `https://api.github.com/search/repositories?q=${encodeURIComponent(ghQuery)}&sort=stars&order=desc&per_page=12`;
+      const ghRes = await safeFetch(ghUrl, { headers: githubHeaders(), timeout: 8000 });
+      if (ghRes.ok) {
+        const ghJson = (await ghRes.json()) as { items?: any[] };
+        const seen = new Set(results.map((r) => r.repo.toLowerCase()));
+        for (const item of ghJson.items || []) {
+          const full = String(item.full_name || '');
+          if (!full || seen.has(full.toLowerCase())) continue;
+          seen.add(full.toLowerCase());
+          results.push({
+            repo: full,
+            name: item.name || full,
+            description: item.description || '',
+            url: item.html_url || `https://github.com/${full}`,
+            language: item.language,
+            topics: Array.isArray(item.topics) ? item.topics : [],
+            stars: Number(item.stargazers_count) || 0,
+            forks: Number(item.forks_count) || 0,
+            lastCommit: item.pushed_at,
+            skills: [],
+            source: 'github',
+          });
+          if (results.length >= limit) break;
+        }
+      }
+    } catch {
+      // Non-critical fallback; return Starwire matches
+    }
+  }
+
+  return results;
 }
 
 /**
@@ -278,10 +384,7 @@ export async function inspectRepo(repo: string): Promise<RepoInfo> {
 
   // Fetch repo info
   const response = await safeFetch(apiUrl, {
-    headers: {
-      'User-Agent': 'SweeT-Office/1.0',
-      'Accept': 'application/vnd.github.v3+json'
-    }
+    headers: githubHeaders()
   });
 
   if (!response.ok) {
@@ -291,15 +394,14 @@ export async function inspectRepo(repo: string): Promise<RepoInfo> {
 
   const githubRepo = await response.json() as any;
 
-  // Fetch contents to find skill folders
+  // Fetch contents to find skill folders, files, and SKILL.md / README.md preview
   let skills: string[] = [];
+  const files: Array<{ path: string; size?: number }> = [];
+  let skillPreview = '';
   try {
     const contentsUrl = `https://api.github.com/repos/${repo}/contents`;
     const contentsRes = await safeFetch(contentsUrl, {
-      headers: {
-        'User-Agent': 'SweeT-Office/1.0',
-        'Accept': 'application/vnd.github.v3+json'
-      }
+      headers: githubHeaders()
     });
 
     if (contentsRes.ok) {
@@ -307,6 +409,18 @@ export async function inspectRepo(repo: string): Promise<RepoInfo> {
       skills = contents
         .filter((c: any) => c.type === 'dir' && isSkillFolder(c.name))
         .map((c: any) => c.name);
+      for (const c of contents.slice(0, 40)) {
+        files.push({ path: String(c.path || c.name || ''), size: typeof c.size === 'number' ? c.size : undefined });
+      }
+      const docEntry =
+        contents.find((c: any) => /^skill\.md$/i.test(String(c.name || ''))) ||
+        contents.find((c: any) => /^readme\.md$/i.test(String(c.name || '')));
+      if (docEntry?.download_url) {
+        const docRes = await safeFetch(String(docEntry.download_url), { timeout: 6000 });
+        if (docRes.ok) {
+          skillPreview = (await docRes.text()).slice(0, 4000);
+        }
+      }
     }
   } catch {
     // Non-critical error, continue without skill detection
@@ -322,7 +436,9 @@ export async function inspectRepo(repo: string): Promise<RepoInfo> {
     stars: githubRepo.stargazers_count || 0,
     forks: githubRepo.forks_count || 0,
     lastCommit: githubRepo.pushed_at,
-    skills
+    skills,
+    files,
+    skillPreview: skillPreview || undefined,
   };
 }
 
@@ -436,8 +552,8 @@ export async function installSkill(
     return { ok: false, error: `No skill files found in ${repo}${skillPath ? '/' + skillPath : ''}` };
   }
 
-  // Create temp directory for atomic installation
-  const tempDir = mkdtempSync(join(require('os').tmpdir(), 'sweet-skill-'));
+  // Create staging directory on the same filesystem as skillsDir to avoid EXDEV across drives
+  const tempDir = join(skillsDir, `.staging-${process.pid}-${Math.random().toString(36).slice(2, 8)}`);
   const installPath = join(tempDir, skillName);
   mkdirSync(installPath, { recursive: true });
 
@@ -490,6 +606,7 @@ export async function installSkill(
 
     renameSync(installPath, finalPath);
     writeSkillManifest(finalPath, skillName);
+    try { rmSync(tempDir, { recursive: true, force: true }); } catch {}
 
     return { ok: true, path: finalPath };
 
@@ -625,10 +742,20 @@ export async function listDeliverables(_companyId: string, targetDir?: string): 
       return { ok: true, files: [] };
     }
 
-    const entries = readdirSync(workspaceDir, { withFileTypes: true });
-    const files = entries
-      .filter(e => !e.name.startsWith('.'))
-      .map(e => e.name);
+    const files: string[] = [];
+    const walk = (dir: string, prefix: string, depth: number) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+        const rel = prefix ? `${prefix}/${e.name}` : e.name;
+        if (e.isFile()) {
+          files.push(rel);
+        } else if (e.isDirectory() && depth < 2) {
+          walk(join(dir, e.name), rel, depth + 1);
+        }
+        if (files.length >= 60) break;
+      }
+    };
+    walk(workspaceDir, '', 0);
 
     return { ok: true, files };
   } catch (error) {

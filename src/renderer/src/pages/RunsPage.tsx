@@ -1,13 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, Send, ChevronLeft, Trash2, User, FileText } from 'lucide-react';
+import { Calendar, Send, ChevronLeft, Trash2, User, FileText, MessageSquare, Search } from 'lucide-react';
 import { useAppStore } from '../store/appStore';
 import { useRunStore } from '../store/runStore';
 import { getRunTitle, translateStatus } from '../../../shared/runtime-status';
 import MarkdownView from '../components/MarkdownView';
 
+function getRunTotalTokens(run: any): number {
+  let total = 0;
+  for (const step of run?.steps || []) {
+    const d = step?.diagnostics;
+    if (d) {
+      total += Number(d.totalTokens ?? (Number(d.inputTokens || 0) + Number(d.outputTokens || 0)));
+    }
+  }
+  return total;
+}
+
 const RunsPage: React.FC = () => {
-  const { activeCompany, agents, lang } = useAppStore();
-  const { runHistory, followUp, cancelRun, loadRuns } = useRunStore();
+  const { activeCompany, agents, lang, setActivePage } = useAppStore();
+  const { runHistory, followUp, cancelRun, loadRuns, selectRun } = useRunStore();
 
   useEffect(() => {
     void loadRuns(activeCompany?.id);
@@ -16,6 +27,9 @@ const RunsPage: React.FC = () => {
   const [deliverables, setDeliverables] = useState<Array<{ name: string; path: string }>>([]);
   const [followUpPrompt, setFollowUpPrompt] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'completed' | 'failed'>('all');
+  const [agentFilter, setAgentFilter] = useState<string>('all');
+  const [runQuery, setRunQuery] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!selectedRunId) {
@@ -31,17 +45,31 @@ const RunsPage: React.FC = () => {
         }));
       }
     }).catch(() => {});
-    window.api?.listDeliverables?.(selectedRunId).then((res: any) => {
-      if (res?.ok && Array.isArray(res.value)) {
-        setDeliverables(res.value);
-      } else {
-        setDeliverables([]);
-      }
+    const targetCompany =
+      runHistory.find((r) => r.id === selectedRunId)?.companyId || activeCompany?.id || '';
+    window.api?.listDeliverables?.(targetCompany).then((res: any) => {
+      const rawList = Array.isArray(res?.files)
+        ? res.files
+        : Array.isArray(res?.value)
+          ? res.value
+          : [];
+      setDeliverables(
+        rawList.map((item: any) =>
+          typeof item === 'string'
+            ? { name: item.split(/[\\/]/).pop() || item, path: item }
+            : { name: item.name || item.path || 'file', path: item.path || item.name || '' }
+        )
+      );
     }).catch(() => setDeliverables([]));
-  }, [selectedRunId]);
+  }, [selectedRunId, activeCompany?.id]);
 
   const handleDeleteRun = async (runId: string) => {
-    await window.api?.deleteRun?.(runId);
+    setActionError(null);
+    const res = await window.api?.deleteRun?.(runId);
+    if (res && res.ok === false) {
+      setActionError(res.error || (lang === 'ar' ? 'تعذر حذف التنفيذ' : 'Failed to delete run'));
+      return;
+    }
     useRunStore.setState((s) => ({
       runHistory: s.runHistory.filter((r) => r.id !== runId),
     }));
@@ -117,7 +145,12 @@ const RunsPage: React.FC = () => {
 
   const handleFollowUp = async () => {
     if (!selectedRunId || !followUpPrompt.trim()) return;
-    await followUp(selectedRunId, followUpPrompt);
+    setActionError(null);
+    const ok = await followUp(selectedRunId, followUpPrompt);
+    if (!ok) {
+      setActionError(isAr ? 'تعذر إرسال رسالة المتابعة.' : 'Failed to send follow-up.');
+      return;
+    }
     setFollowUpPrompt('');
   };
 
@@ -126,20 +159,64 @@ const RunsPage: React.FC = () => {
     setSelectedRunId(null);
   };
 
-  const filteredRuns = runHistory.filter((run) =>
-    statusFilter === 'all' ? true : run.status === statusFilter
-  );
+  const filteredRuns = runHistory.filter((run) => {
+    if (statusFilter !== 'all' && run.status !== statusFilter) return false;
+    if (agentFilter !== 'all' && !(run.steps?.some((s) => s.agentId === agentFilter))) return false;
+    const q = runQuery.trim().toLowerCase();
+    if (!q) return true;
+    return getRunTitle(run).toLowerCase().includes(q) || run.id.toLowerCase().includes(q);
+  });
 
   const selectedRun = filteredRuns.find(r => r.id === selectedRunId);
+
+  const handleOpenInOffice = (run: typeof runHistory[number]) => {
+    const firstAgent = run.steps?.[0]?.agentId;
+    if (firstAgent) {
+      try { localStorage.setItem('sweet.selectedAgentId', firstAgent); } catch {}
+    }
+    selectRun(run);
+    setActivePage('office');
+  };
 
   return (
     <div className="grid" style={{ gap: 'var(--space-5)' }}>
       {/* Page Head */}
+      {actionError && (
+        <div className="card pad" style={{ borderColor: 'var(--bad)', color: 'var(--bad)' }}>
+          {actionError}
+        </div>
+      )}
       <div className="page-head">
         <div>
           <h1>{t('runs_history')}</h1>
         </div>
-        <div className="page-actions">
+        <div className="page-actions wrap" style={{ gap: 10 }}>
+          <div className="search-field" style={{ minWidth: 200 }}>
+            <Search size={14} />
+            <input
+              type="text"
+              className="input"
+              value={runQuery}
+              onChange={(e) => setRunQuery(e.target.value)}
+              placeholder={isAr ? 'ابحث في المحادثات...' : 'Search runs...'}
+            />
+          </div>
+          {agents.length > 0 && (
+            <select
+              className="select"
+              value={agentFilter}
+              onChange={(e) => setAgentFilter(e.target.value)}
+              aria-label={isAr ? 'تصفية بالوكيل' : 'Filter by agent'}
+              style={{ width: 'auto', minWidth: 145, fontSize: 12 }}
+            >
+              <option value="all">{isAr ? 'كل الوكلاء' : 'All agents'}</option>
+              {agents.map((ag) => (
+                <option key={ag.id} value={ag.id}>
+                  {getAgentName(ag.id)}
+                </option>
+              ))}
+            </select>
+          )}
           <div className="segmented">
             {(['all', 'running', 'completed', 'failed'] as const).map((filter) => (
               <button
@@ -165,53 +242,82 @@ const RunsPage: React.FC = () => {
           <p className="muted small">{runHistory.length > 0 ? t('empty_filtered_runs') : t('empty_runs')}</p>
         </div>
       ) : (
-        <div className="grid cols">
+        <div style={{ display: 'grid', gap: 8 }}>
           {filteredRuns.map((run) => {
             const isSelected = selectedRunId === run.id;
             const lastAgentId = run.steps?.[run.steps.length - 1]?.agentId;
+            const totalTokens = getRunTotalTokens(run);
             return (
-              <button
+              <div
                 key={run.id}
-                type="button"
-                className="card pad-lg"
+                className="card"
                 style={{
-                  textAlign: 'start',
+                  padding: '10px 14px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  flexWrap: 'wrap',
                   borderColor: isSelected ? 'var(--focus)' : undefined,
                   background: isSelected ? 'var(--primary-soft)' : undefined,
                 }}
-                onClick={() => setSelectedRunId(run.id)}
               >
-                <div className="row between" style={{ marginBottom: 'var(--space-2)' }}>
-                  <div>
-                    <strong>{getRunTitle(run)}</strong>
-                    <div className="ltr muted small">{run.id.slice(0, 8)}</div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedRunId(run.id)}
+                  style={{
+                    flex: '1 1 260px',
+                    minWidth: 0,
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'inherit',
+                    textAlign: 'start',
+                    cursor: 'pointer',
+                    padding: 0,
+                    display: 'grid',
+                    gap: 4,
+                  }}
+                >
+                  <div className="row" style={{ gap: 8, minWidth: 0 }}>
+                    <span className={getBadgeClass(run.status)} style={{ flexShrink: 0 }}>
+                      {translateStatus(run.status, lang)}
+                    </span>
+                    <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {getRunTitle(run)}
+                    </strong>
+                    <span className="ltr muted small" style={{ flexShrink: 0 }}>{run.id.slice(0, 8)}</span>
                   </div>
-                  <span className={getBadgeClass(run.status)}>{translateStatus(run.status, lang)}</span>
-                </div>
-
-                <div className="row between small muted">
-                  <time
-                    dateTime={run.createdAt}
-                    dir={isAr ? 'rtl' : 'ltr'}
-                    style={{ unicodeBidi: 'isolate' }}
-                  >
-                    {new Intl.DateTimeFormat(isAr ? 'ar-EG' : 'en-US', {
-                      dateStyle: 'short',
-                      timeStyle: 'short',
-                    }).format(new Date(run.createdAt))}
-                  </time>
-                  <span className="badge">
-                    {run.steps?.length || 0} {t('steps')}
-                  </span>
-                </div>
-
-                {lastAgentId && (
-                  <div className="row small muted" style={{ marginTop: 'var(--space-2)', gap: '6px' }}>
-                    <User size={13} />
-                    <span>{getAgentName(lastAgentId)}</span>
+                  <div className="row wrap small muted" style={{ gap: 10 }}>
+                    <time
+                      dateTime={run.createdAt}
+                      dir={isAr ? 'rtl' : 'ltr'}
+                      style={{ unicodeBidi: 'isolate' }}
+                    >
+                      {new Intl.DateTimeFormat(isAr ? 'ar-EG' : 'en-US', {
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      }).format(new Date(run.createdAt))}
+                    </time>
+                    {lastAgentId && (
+                      <span className="row" style={{ gap: 4 }}>
+                        <User size={12} />
+                        <span>{getAgentName(lastAgentId)}</span>
+                      </span>
+                    )}
+                    <span>{run.steps?.length || 0} {t('steps')}</span>
+                    {totalTokens > 0 && <span className="ltr">{totalTokens.toLocaleString()} tok</span>}
                   </div>
-                )}
-              </button>
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  onClick={() => handleOpenInOffice(run)}
+                  title={isAr ? 'فتح في الشات' : 'Open in Chat'}
+                >
+                  <MessageSquare size={14} />
+                  <span>{isAr ? 'فتح' : 'Open'}</span>
+                </button>
+              </div>
             );
           })}
         </div>
@@ -226,6 +332,14 @@ const RunsPage: React.FC = () => {
               <div className="ltr muted small">{selectedRun.id.slice(0, 8)}</div>
             </div>
             <span className={getBadgeClass(selectedRun.status)}>{getStatusText(selectedRun.status)}</span>
+            <button
+              type="button"
+              className="btn primary sm"
+              onClick={() => handleOpenInOffice(selectedRun)}
+            >
+              <MessageSquare size={14} />
+              <span>{isAr ? 'استكمال في المكتب' : 'Continue in Office'}</span>
+            </button>
             {(selectedRun.status === 'completed' || selectedRun.status === 'failed' || selectedRun.status === 'cancelled') && (
               <>
                 <button

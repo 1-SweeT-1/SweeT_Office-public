@@ -8,6 +8,7 @@ const BrowserPage: React.FC = () => {
   const [pageTitle, setPageTitle] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [hasOpened, setHasOpened] = useState(false);
+  const [browserError, setBrowserError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const isAr = lang === 'ar';
@@ -58,11 +59,16 @@ const BrowserPage: React.FC = () => {
   // Listen for browser state events if available
   useEffect(() => {
     const unsub = window.api?.onBrowserState?.((data: unknown) => {
-      const state = data as { url?: string; title?: string; loading?: boolean } | undefined;
+      const state = data as { url?: string; title?: string; loading?: boolean; error?: string } | undefined;
       if (!state) return;
       if (typeof state.url === 'string' && state.url) setUrl(state.url);
       if (typeof state.title === 'string') setPageTitle(state.title);
       if (typeof state.loading === 'boolean') setIsLoading(state.loading);
+      if (typeof state.error === 'string' && state.error) {
+        setBrowserError(state.error);
+      } else if (state.url && !state.error) {
+        setBrowserError(null);
+      }
     });
     return () => {
       unsub?.();
@@ -76,12 +82,15 @@ const BrowserPage: React.FC = () => {
   const loadUrl = () => {
     const trimmed = url.trim();
     if (!trimmed) return;
+    if (/^(javascript|data|file|vbscript):/i.test(trimmed) || trimmed === 'about:blank') {
+      setBrowserError(lang === 'ar' ? 'يُسمح فقط بروابط http أو https.' : 'Only http and https URLs are allowed.');
+      return;
+    }
     const normalizedUrl =
-      trimmed.startsWith('http://') ||
-      trimmed.startsWith('https://') ||
-      trimmed === 'about:blank'
+      trimmed.startsWith('http://') || trimmed.startsWith('https://')
         ? trimmed
         : `https://${trimmed}`;
+    setBrowserError(null);
     setUrl(normalizedUrl);
     setHasOpened(true);
     window.api?.browserOpen?.(normalizedUrl);
@@ -103,7 +112,7 @@ const BrowserPage: React.FC = () => {
     <div
       className="browser-page"
       style={{
-        height: 'calc(100vh - 110px)',
+        height: 'calc(100dvh - 110px)',
         border: '1px solid var(--border)',
         borderRadius: 'var(--radius-lg)',
         overflow: 'hidden',
@@ -169,9 +178,9 @@ const BrowserPage: React.FC = () => {
       <div className="browser-progress" data-loading={isLoading ? 'true' : 'false'} />
 
       {/* Caption */}
-      {(pageTitle || hasOpened) && (
-        <div className="browser-caption">
-          <span>{pageTitle || url}</span>
+      {(pageTitle || hasOpened || browserError) && (
+        <div className="browser-caption" style={{ color: browserError ? 'var(--bad)' : undefined }}>
+          <span>{browserError || pageTitle || url}</span>
         </div>
       )}
 

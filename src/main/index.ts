@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, protocol } from 'electron';
-import { writeFileSync } from 'fs';
+import { writeFileSync, existsSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { join, dirname } from 'path';
 import { APP_ORIGIN, APP_SCHEME, createRendererProtocolHandler, isTrustedRendererUrl } from './protocol';
 import {
   startRun,
@@ -20,8 +20,8 @@ import { resolveEffectiveWorkspaceDir, hasLegacyUserFilesInDataDir } from './sto
 import type { Provider, Agent, Config, Company, Department, Schedule, AppSettings } from './config';
 import { setSecret, getSecret, hasSecret, deleteSecret, encryptionAvailable } from './vault';
 import { createBrowser, type BrowserInstance } from './browser';
-import { scanSkills, resolveSkillsDir, scriptRuntime } from './skills';
-import { verifySkillManifest } from './tools/skills';
+import { scanSkills, resolveSkillsDir, scriptRuntime, listArchivedSkills, restoreArchivedSkill } from './skills';
+import { verifySkillManifest, writeSkillManifest } from './tools/skills';
 import { adapterFor } from './providers';
 import { presetById } from './providers/catalog';
 import { resolveSafePath } from './tools/files';
@@ -45,6 +45,7 @@ import {
 import { benchAgent } from './bench';
 import { pickAttachments } from './attachments';
 import { chooseModel } from './router';
+import { resolveProviderDefaultModel } from '../shared/contracts';
 
 const isDev = !app.isPackaged;
 
@@ -65,10 +66,14 @@ const captureScreenshotsArg = process.env.SWEET_TEST_HOOKS === '1' ? process.arg
 const smokeUserDataArg = process.env.SWEET_TEST_HOOKS === '1' ? process.argv.find((a) => a.startsWith('--smoke-user-data=')) : undefined;
 const smokeMockUrlArg = process.env.SWEET_TEST_HOOKS === '1' ? process.argv.find((a) => a.startsWith('--smoke-mock-url=')) : undefined;
 const isIsolatedSmoke = isSmokeCheck || Boolean(captureScreenshotsArg) || Boolean(smokeUserDataArg) || Boolean(smokeMockUrlArg);
+const appBasePath = typeof app?.getAppPath === 'function' ? app.getAppPath() : process.cwd();
+const siblingDataDir = join(dirname(appBasePath), 'SweeT_Office-data');
 if (process.env.SWEET_TEST_HOOKS === '1' && smokeUserDataArg) {
   app.setPath('userData', smokeUserDataArg.slice('--smoke-user-data='.length));
 } else if (isIsolatedSmoke) {
   app.setPath('userData', join(tmpdir(), `sweet-office-smoke-${process.pid}`));
+} else if (!app.isPackaged && !process.env.SWEET_DATA_DIR && existsSync(siblingDataDir)) {
+  app.setPath('userData', siblingDataDir);
 }
 
 // Store for configuration
@@ -167,10 +172,12 @@ function createWindow(): BrowserWindow {
 
   if (isDev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL']);
-    mainWindow.webContents.openDevTools();
+    if (process.env['SWEET_DEVTOOLS'] === '1') {
+      mainWindow.webContents.openDevTools();
+    }
   } else {
     mainWindow.loadURL(`${APP_ORIGIN}/index.html`);
-    if (isDev) {
+    if (isDev && process.env['SWEET_DEVTOOLS'] === '1') {
       mainWindow.webContents.openDevTools();
     }
   }
@@ -971,11 +978,15 @@ handle('updateSettings', async (_event, patch: Partial<AppSettings>) => {
 
 handle('refreshSkills', async () => {
   const dir = resolveSkillsDir({ dir: appConfig?.settings?.skillsDir });
-  const skills = scanSkills(dir).map((s) => ({
-    ...s,
-    trusted: verifySkillManifest(join(dir, s.name), s.name).ok,
-  }));
-  return { ok: true, value: skills };
+  const skills = scanSkills(dir).map((s) => {
+    const folder = s.dirName || s.name;
+    return {
+      ...s,
+      trusted: verifySkillManifest(join(dir, folder), folder).ok,
+    };
+  });
+  const archive = listArchivedSkills(dir);
+  return { ok: true, value: skills, archive };
 });
 
 handle('checkRuntime', async () => {
@@ -1045,8 +1056,16 @@ handle('inspectRepo', async (_event, repoOrArgs: string | { repo: string }) => {
   }
 });
 
-handle('installSkill', async (_event, repoOrArgs: string | { repo: string; skillPath?: string; targetDir?: string; trustSkill?: boolean; inspectOnly?: boolean }, skillPathArg?: string, targetDirArg?: string) => {
+handle('installSkill', async (_event, repoOrArgs: string | { repo: string; skillPath?: string; targetDir?: string; trustSkill?: boolean; inspectOnly?: boolean; restoreArchive?: boolean }, skillPathArg?: string, targetDirArg?: string) => {
   try {
+    if (typeof repoOrArgs === 'object' && repoOrArgs !== null && repoOrArgs.restoreArchive) {
+      const skillsDir = repoOrArgs.targetDir || resolveSkillsDir({ dir: appConfig?.settings?.skillsDir });
+      return restoreArchivedSkill(skillsDir, repoOrArgs.repo, repoOrArgs.skillPath, (skillDir, skillId) => {
+        if (!verifySkillManifest(skillDir, skillId).ok) {
+          writeSkillManifest(skillDir, skillId);
+        }
+      });
+    }
     if (typeof repoOrArgs === 'object' && repoOrArgs !== null && (repoOrArgs.trustSkill || repoOrArgs.inspectOnly)) {
       const skillsDir = repoOrArgs.targetDir || resolveSkillsDir({ dir: appConfig?.settings?.skillsDir });
       return await installSkill({ ...repoOrArgs, targetDir: skillsDir });
@@ -1064,7 +1083,8 @@ handle('installSkill', async (_event, repoOrArgs: string | { repo: string; skill
 handle('removeInstalledSkill', async (_event, idOrArgs: string | { skillId: string; targetDir?: string }, targetDirArg?: string) => {
   try {
     const skillId = typeof idOrArgs === 'object' && idOrArgs !== null ? idOrArgs.skillId : String(idOrArgs ?? '');
-    const targetDir = typeof idOrArgs === 'object' && idOrArgs !== null ? idOrArgs.targetDir : targetDirArg;
+    const rawTarget = typeof idOrArgs === 'object' && idOrArgs !== null ? idOrArgs.targetDir : targetDirArg;
+    const targetDir = rawTarget || resolveSkillsDir({ dir: appConfig?.settings?.skillsDir });
     const result = await removeInstalledSkill(skillId, targetDir);
     return result;
   } catch (error) {
@@ -1073,13 +1093,96 @@ handle('removeInstalledSkill', async (_event, idOrArgs: string | { skillId: stri
 });
 
 // Bench handler
-handle('benchAgent', async (_event, idOrArgs: string | { agentId: string; prompt: string; models?: any; maxModels?: number; temperature?: number }, promptArg?: string) => {
+handle('benchAgent', async (
+  _event,
+  idOrArgs:
+    | string
+    | {
+        agentId: string;
+        prompt: string;
+        models?: any;
+        maxModels?: number;
+        temperature?: number;
+        providerId?: string;
+        model?: string;
+        referenceSummary?: string;
+        currentAppearance?: Record<string, unknown>;
+      },
+  promptArg?: string
+) => {
   const args = typeof idOrArgs === 'object' && idOrArgs !== null
     ? idOrArgs
     : { agentId: String(idOrArgs ?? ''), prompt: promptArg ?? 'اختبار الأداء' };
   if (!args?.agentId || !args?.prompt) {
     return { ok: false, error: 'agentId and prompt are required' };
   }
+
+  // AI Character Designer via existing connected provider & selected model (keeps 50-channel IPC contract)
+  if (args.agentId === '__character_designer__' && appConfig) {
+    try {
+      const enabledProviders = (appConfig.providers || []).filter((p) => p.isEnabled !== false);
+      const chosenProv =
+        (args.providerId ? appConfig.providers.find((p) => p.id === args.providerId) : undefined) ||
+        enabledProviders[0] ||
+        appConfig.providers[0];
+      if (!chosenProv) {
+        return { ok: false, error: 'No configured AI provider available for character design' };
+      }
+      const key =
+        getSecret(`provider:${chosenProv.id}`) ??
+        (chosenProv.apiKey && chosenProv.apiKey !== '***' && chosenProv.apiKey !== 'local'
+          ? chosenProv.apiKey
+          : '');
+      const preset = presetById(chosenProv.id);
+      const kind =
+        preset?.providerId === 'anthropic' || chosenProv.id === 'anthropic' || chosenProv.type === 'anthropic'
+          ? 'anthropic'
+          : 'openai-compat';
+      const chosenModel = args.model || chosenProv.defaultModel || chosenProv.models?.[0] || 'auto';
+      const adapter = adapterFor(kind);
+      const conv = adapter.createConversation({
+        cfg: {
+          id: chosenProv.id,
+          name: chosenProv.name,
+          type: (kind === 'anthropic' ? 'anthropic' : 'openai') as 'anthropic' | 'openai',
+          providerId: chosenProv.id,
+          apiKey: key,
+          baseUrl: chosenProv.baseUrl,
+          defaultModel: chosenModel,
+          model: chosenModel,
+        } as any,
+        systemPrompt: [
+          'You are a pixel-art character designer for SweeT Office.',
+          'Return strictly ONE JSON object (no markdown fences) with keys:',
+          '{ "reply": string (short confirmation in user language), "appearance": { "hairStyle": "short"|"parted"|"bob"|"spiky"|"curly"|"bald", "hairColor": "#hex", "shirtColor": "#hex", "jacketColor": "#hex", "skinTone": "#hex", "accessory": "none"|"glasses"|"headset"|"cap" } }',
+        ].join(' '),
+        maxTokens: 500,
+        temperature: 0.4,
+        stream: false,
+      });
+      const fullPrompt = [
+        `Design/update the 3-pose pixel character (front, back, side) from this request:`,
+        `User request: ${args.prompt}`,
+        args.referenceSummary ? `Extracted reference image cues: ${args.referenceSummary}` : '',
+        args.currentAppearance ? `Current appearance: ${JSON.stringify(args.currentAppearance)}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const res = await conv.send({ user: fullPrompt });
+      const rawText = String(res?.text || '').trim();
+      const jsonMatch = /\{[\s\S]*\}/.exec(rawText);
+      let designerResult: Record<string, unknown> = { reply: rawText || 'Done' };
+      if (jsonMatch) {
+        try {
+          designerResult = JSON.parse(jsonMatch[0]);
+        } catch {}
+      }
+      return { ok: true, value: { designerResult, providerId: chosenProv.id, model: chosenModel } };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   try {
     const result = await benchAgent(args.agentId, args.prompt, {
       models: args.models,
@@ -1164,10 +1267,10 @@ handle('autoAssignModels', async (_event, companyId: string) => {
     const agents = appConfig?.agents || [];
     const providers = appConfig?.providers || [];
     const usableProviders = providers
-      .filter(p => p.isEnabled && (p.apiKey || p.id === 'ollama' || p.id === 'lmstudio'))
+      .filter(p => p.isEnabled && (p.apiKey || p.id === 'ollama' || p.id === 'lmstudio' || p.id === 'freellmapi' || (p as any).presetId === 'freellmapi'))
       .map(p => ({
         providerId: p.id,
-        model: p.model || 'gpt-4o',
+        model: resolveProviderDefaultModel(p),
         apiKey: p.apiKey === '***' ? undefined : p.apiKey
       }));
 

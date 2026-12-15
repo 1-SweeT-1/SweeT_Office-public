@@ -13,7 +13,7 @@ import { useAppStore } from '../store/appStore';
 import { useRunStore } from '../store/runStore';
 
 const labels: Record<string, { ar: string; en: string }> = {
-  office: { ar: 'مكتبة العمل', en: 'Office' },
+  office: { ar: 'مكتب العمل', en: 'Office' },
   runs: { ar: 'التنفيذات', en: 'Runs' },
   agents: { ar: 'الوكلاء', en: 'Agents' },
   models: { ar: 'النماذج', en: 'Models' },
@@ -28,7 +28,6 @@ const navItems = [
   { id: 'agents' as const, icon: Users, label: 'agents' },
   { id: 'models' as const, icon: Database, label: 'models' },
   { id: 'skills' as const, icon: Wrench, label: 'skills' },
-  { id: 'browser' as const, icon: Globe, label: 'browser' },
   { id: 'settings' as const, icon: Settings, label: 'settings' },
 ];
 
@@ -65,7 +64,7 @@ const Sidebar: React.FC = () => {
           );
         })}
 
-        <div className="sidebar-foot" style={{ display: 'grid', gap: 8 }}>
+        <div className="sidebar-foot" style={{ display: 'grid', gap: 6 }}>
           <button
             type="button"
             className="btn ghost sm"
@@ -73,7 +72,17 @@ const Sidebar: React.FC = () => {
             style={{ justifyContent: 'flex-start', gap: 8 }}
           >
             <Brain size={14} />
-            <span>{lang === 'ar' ? 'نشاط الوكلاء (3D)' : 'Agent Activity (3D)'}</span>
+            <span>{lang === 'ar' ? 'المكتب 3D' : '3D Office'}</span>
+          </button>
+          <button
+            type="button"
+            className={`btn ghost sm ${activePage === 'browser' ? 'active' : ''}`}
+            onClick={() => setActivePage('browser')}
+            style={{ justifyContent: 'flex-start', gap: 8, opacity: 0.85 }}
+            title={labels.browser[lang]}
+          >
+            <Globe size={14} />
+            <span>{labels.browser[lang]}</span>
           </button>
           <div className="conn">
             <span

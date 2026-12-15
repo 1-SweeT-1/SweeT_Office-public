@@ -64,6 +64,7 @@ const SettingsPage: React.FC = () => {
 
   const [localSettings, setLocalSettings] = useState<AppSettings>(settings);
   const [hasChanges, setHasChanges] = useState(false);
+  const [activeTab, setActiveTab] = useState<'all' | 'general' | 'models' | 'workspace' | 'schedules'>('all');
 
   const handleSettingChange = (key: keyof AppSettings, value: any) => {
     setLocalSettings(prev => ({ ...prev, [key]: value }));
@@ -105,24 +106,44 @@ const SettingsPage: React.FC = () => {
           <p>{t('settingsSub')}</p>
         </div>
         <div className="page-actions">
-          <button className="btn ghost" onClick={handleCancel} disabled={!hasChanges}>
-            {t('cancel')}
-          </button>
-          <button className="btn primary" onClick={handleSave} disabled={!hasChanges}>
-            <Save size={16} />
-            {t('save_changes')}
-          </button>
+          {hasChanges && (
+            <>
+              <button className="btn ghost" onClick={handleCancel}>
+                {t('cancel')}
+              </button>
+              <button className="btn primary" onClick={handleSave}>
+                <Save size={16} />
+                {t('save_changes')}
+              </button>
+            </>
+          )}
         </div>
       </div>
 
-      {/* General Settings */}
-      <div className="section-title">
-        <span>{t('settings')}</span>
-        <span className="line" />
+      <div className="tabs" style={{ marginBottom: 16 }}>
+        {(
+          [
+            { id: 'all', ar: 'الكل', en: 'All' },
+            { id: 'general', ar: 'عام', en: 'General' },
+            { id: 'models', ar: 'النماذج والأداء', en: 'Models & Performance' },
+            { id: 'workspace', ar: 'مساحة العمل والمهارات', en: 'Workspace & Skills' },
+            { id: 'schedules', ar: 'المهام المجدولة', en: 'Schedules' },
+          ] as const
+        ).map(tab => (
+          <button
+            key={tab.id}
+            type="button"
+            className={`tab ${activeTab === tab.id ? 'active' : ''}`}
+            onClick={() => setActiveTab(tab.id)}
+          >
+            {isAr ? tab.ar : tab.en}
+          </button>
+        ))}
       </div>
 
-      <div className="card pad-lg">
-        <h2 style={{ margin: '0 0 12px 0', fontSize: '16px', fontWeight: 650 }}>{t('settings')}</h2>
+      {(activeTab === 'all' || activeTab === 'general') && (
+      <div className="card pad-lg" style={{ marginBottom: 14 }}>
+        <h2 style={{ margin: '0 0 12px 0', fontSize: '16px', fontWeight: 650 }}>{isAr ? 'الإعدادات العامة' : 'General'}</h2>
 
         <div className="setting-row">
           <div className="text">
@@ -182,6 +203,12 @@ const SettingsPage: React.FC = () => {
           </div>
         </div>
 
+      </div>
+      )}
+
+      {(activeTab === 'all' || activeTab === 'models') && (
+      <div className="card pad-lg" style={{ marginBottom: 14 }}>
+        <h2 style={{ margin: '0 0 12px 0', fontSize: '16px', fontWeight: 650 }}>{isAr ? 'النماذج والأداء' : 'Models & Performance'}</h2>
         <div className="setting-row">
           <div className="text">
             <strong>{t('critique_rounds')}</strong>
@@ -191,10 +218,13 @@ const SettingsPage: React.FC = () => {
             <input
               type="number"
               className="input num"
-              min={1}
+              min={0}
               max={5}
-              value={localSettings.critiqueRounds || 2}
-              onChange={(e) => handleSettingChange('critiqueRounds', parseInt(e.target.value) || 2)}
+              value={localSettings.critiqueRounds ?? 1}
+              onChange={(e) => {
+                const parsed = parseInt(e.target.value, 10);
+                handleSettingChange('critiqueRounds', Number.isNaN(parsed) ? 1 : Math.max(0, Math.min(5, parsed)));
+              }}
             />
           </div>
         </div>
@@ -210,8 +240,8 @@ const SettingsPage: React.FC = () => {
               className="input num"
               min={1000}
               max={1000000}
-              value={localSettings.tokenBudget || 100000}
-              onChange={(e) => handleSettingChange('tokenBudget', parseInt(e.target.value) || 100000)}
+              value={localSettings.maxRunTokens ?? localSettings.tokenBudget ?? 120000}
+              onChange={(e) => handleSettingChange('maxRunTokens', parseInt(e.target.value, 10) || 120000)}
             />
           </div>
         </div>
@@ -299,8 +329,10 @@ const SettingsPage: React.FC = () => {
           </div>
         </div>
       </div>
+      )}
 
-      {/* Workspace & Paths */}
+      {(activeTab === 'all' || activeTab === 'workspace') && (
+      <>
       <div className="section-title">
         <span>{t('workspace')}</span>
         <span className="line" />
@@ -414,8 +446,11 @@ const SettingsPage: React.FC = () => {
           </div>
         </div>
       </div>
+      </>
+      )}
 
-      {/* Schedules */}
+      {(activeTab === 'all' || activeTab === 'schedules') && (
+      <>
       <div className="section-title">
         <span>{t('scheduler_list')} ({schedules.length})</span>
         <span className="line" />
@@ -455,6 +490,8 @@ const SettingsPage: React.FC = () => {
           </div>
         )}
       </div>
+      </>
+      )}
     </>
   );
 };

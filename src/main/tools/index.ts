@@ -10,6 +10,7 @@ import { webTools, webSearch, readUrl, youtubeTranscript, getDatetimeTool } from
 import { reposTools, githubSearch, githubRead, findRepos } from './repos';
 import { mediaTools, stockFootage, kieGenerate, kieUpload } from './media';
 import { skillsTools, readSkill, copySkillFile, runSkillScript } from './skills';
+import { runCommandTool, runCommand, classifyRunCommandRisk, capCommandOutput } from './terminal';
 
 // Register all tool definitions
 const TOOL_REGISTRY: Record<string, ToolDefinition> = {};
@@ -39,6 +40,8 @@ skillsTools.forEach(tool => {
   TOOL_REGISTRY[tool.id] = tool;
 });
 
+TOOL_REGISTRY[runCommandTool.id] = runCommandTool;
+
 // Export types
 export type { ToolDefinition, ToolResult } from './types';
 
@@ -65,7 +68,11 @@ export {
   getDatetimeTool,
   readSkill,
   copySkillFile,
-  runSkillScript
+  runSkillScript,
+  runCommandTool,
+  runCommand,
+  classifyRunCommandRisk,
+  capCommandOutput
 };
 
 // Export tool definitions arrays for easy importing

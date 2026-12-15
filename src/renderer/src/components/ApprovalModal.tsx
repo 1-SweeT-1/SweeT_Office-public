@@ -58,6 +58,7 @@ const ApprovalModal: React.FC<ApprovalModalProps> = ({ approval, onClose }) => {
     const trustedAgents = ['assistant-agent', 'researcher-agent', 'reviewer-agent'];
     const trustedTools = ['read_file', 'web_search'];
 
+    if (Boolean((approval.details as any)?.manifestVerified)) return true;
     if (trustedAgents.includes(entityId)) return true;
     if (approval.type === 'tool' && trustedTools.some(tool => entityId.includes(tool))) return true;
     return false;
@@ -155,7 +156,16 @@ const ApprovalModal: React.FC<ApprovalModalProps> = ({ approval, onClose }) => {
                 {(approval.details as any).command && (
                   <div className="field">
                     <span className="label">{isAr ? 'الأمر والمعاملات' : 'Command & Arguments'}</span>
-                    <pre className="ltr" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                    <pre
+                      className="ltr"
+                      style={{
+                        margin: 0,
+                        whiteSpace: 'pre-wrap',
+                        wordBreak: 'break-word',
+                        maxHeight: 140,
+                        overflow: 'auto',
+                      }}
+                    >
                       {(approval.details as any).command}{' '}
                       {((approval.details as any).commandArgs || []).join(' ')}
                     </pre>
@@ -214,7 +224,7 @@ const ApprovalModal: React.FC<ApprovalModalProps> = ({ approval, onClose }) => {
             {t('deny')}
           </button>
 
-          {!trusted && (
+          {!(trusted && approval.entityId === 'read_file') && (
             <button
               type="button"
               className="btn ghost"

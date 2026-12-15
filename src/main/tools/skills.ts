@@ -4,9 +4,9 @@
 import { join, relative, basename, dirname } from 'path';
 import { createHash } from 'crypto';
 import { statSync, readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync } from 'fs';
-import { spawn } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import { ToolDefinition, ToolResult } from './types';
-import { resolveSkillsDir, resolveResourcePaths, scriptRuntime, detectScriptType, getInterpreter, missingNodeError, missingPythonError } from '../skills';
+import { resolveSkillsDir, resolveResourcePaths, scriptRuntime, detectScriptType, getInterpreter, missingNodeError, missingPythonError, scanSkills } from '../skills';
 import { sanitizeScriptEnv, buildAllowlistedScriptEnv } from '../security';
 import { getDataDir } from '../store';
 import { resolveSafePath } from './files';
@@ -30,10 +30,10 @@ export const readSkillTool: ToolDefinition = {
       },
       filePath: {
         type: 'string',
-        description: 'المسار النسبي داخل المهارة'
+        description: 'المسار النسبي داخل المهارة (الافتراضي: SKILL.md)'
       }
     },
-    required: ['skillName', 'filePath']
+    required: ['skillName']
   }
 };
 
@@ -90,6 +90,10 @@ export const runSkillScriptTool: ToolDefinition = {
         type: 'array',
         description: 'مصفوفة الوسائط للسكربت',
         items: { type: 'string' }
+      },
+      cwd: {
+        type: 'string',
+        description: 'مجلد العمل النسبي داخل مساحة العمل (اختياري)'
       },
       env: {
         type: 'object',
@@ -208,24 +212,64 @@ export function verifySkillManifest(
 
 const SAFE_SKILL_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 
-function resolveSkillDirSafe(skillsDir: string, skillName: string): string {
+function listExecutableScripts(skillDir: string): string[] {
+  try {
+    return collectSkillFiles(skillDir).filter((rel) =>
+      /\.(?:py|js|mjs|cjs|ts|sh|ps1|bat|cmd)$/i.test(rel)
+    );
+  } catch {
+    return [];
+  }
+}
+
+const MAX_SKILL_SCRIPT_STREAM_CHARS = 64_000;
+function appendCapped(current: string, chunk: string): string {
+  const combined = current + chunk;
+  if (combined.length <= MAX_SKILL_SCRIPT_STREAM_CHARS) return combined;
+  const half = Math.floor(MAX_SKILL_SCRIPT_STREAM_CHARS / 2) - 40;
+  return `${combined.slice(0, half)}\n...[truncated]...\n${combined.slice(-half)}`;
+}
+
+export function resolveSkillDirSafe(skillsDir: string, skillName: string): { skillDir: string; resolvedId: string } {
+  const safeSkillsRoot = resolveSafePath(skillsDir, '.', { allowDataSubdir: 'skills' });
+  if (SAFE_SKILL_NAME_RE.test(skillName) && !skillName.includes('..')) {
+    const direct = resolveSafePath(safeSkillsRoot, skillName, { allowDataSubdir: 'skills' });
+    if (existsSync(direct)) {
+      return { skillDir: direct, resolvedId: skillName };
+    }
+  }
+  const normalized = skillName.trim().toLowerCase();
+  const matched = scanSkills(safeSkillsRoot).find(
+    (s) => s.dirName?.toLowerCase() === normalized || s.name.trim().toLowerCase() === normalized
+  );
+  if (matched?.dirName && SAFE_SKILL_NAME_RE.test(matched.dirName) && !matched.dirName.includes('..')) {
+    return {
+      skillDir: resolveSafePath(safeSkillsRoot, matched.dirName, { allowDataSubdir: 'skills' }),
+      resolvedId: matched.dirName,
+    };
+  }
   if (!SAFE_SKILL_NAME_RE.test(skillName) || skillName.includes('..')) {
     throw new Error(`Invalid skill name: ${skillName}`);
   }
-  // Ensure skillsDir itself is not inside a protected appData folder (only skills/ inside appData is allowed)
-  const safeSkillsRoot = resolveSafePath(skillsDir, '.', { allowDataSubdir: 'skills' });
-  return resolveSafePath(safeSkillsRoot, skillName, { allowDataSubdir: 'skills' });
+  return {
+    skillDir: resolveSafePath(safeSkillsRoot, skillName, { allowDataSubdir: 'skills' }),
+    resolvedId: skillName,
+  };
 }
 
 export async function readSkill(
-  input: { skillName: string; filePath: string },
+  input: { skillName?: string; skill?: string; filePath?: string },
   _workspaceDir: string,
   skillsDirOverride?: string
 ): Promise<ToolResult> {
   try {
+    const requestedSkill = String(input.skillName || input.skill || '').trim();
+    if (!requestedSkill) {
+      return { success: false, error: 'skillName is required', timestamp: new Date().toISOString() };
+    }
     const skillsDir = skillsDirOverride || resolveSkillsDir({});
-    const skillPath = resolveSkillDirSafe(skillsDir, input.skillName);
-    const check = verifySkillManifest(skillPath, input.skillName);
+    const { skillDir: skillPath, resolvedId } = resolveSkillDirSafe(skillsDir, requestedSkill);
+    const check = verifySkillManifest(skillPath, resolvedId);
     if (!check.ok) {
       return {
         success: false,
@@ -233,7 +277,8 @@ export async function readSkill(
         timestamp: new Date().toISOString()
       };
     }
-    const filePath = resolveSafePath(skillPath, input.filePath, { allowDataSubdir: 'skills' });
+    const targetRelPath = input.filePath || 'SKILL.md';
+    const filePath = resolveSafePath(skillPath, targetRelPath, { allowDataSubdir: 'skills' });
 
     // Check if file exists
     statSync(filePath);
@@ -242,8 +287,8 @@ export async function readSkill(
     return {
       success: true,
       data: {
-        skillName: input.skillName,
-        filePath: input.filePath,
+        skillName: requestedSkill,
+        filePath: targetRelPath,
         content,
         size: content.length
       },
@@ -272,8 +317,8 @@ export async function copySkillFile(
 ): Promise<ToolResult> {
   try {
     const skillsDir = skillsDirOverride || resolveSkillsDir({});
-    const skillPath = resolveSkillDirSafe(skillsDir, input.skillName);
-    const check = verifySkillManifest(skillPath, input.skillName);
+    const { skillDir: skillPath, resolvedId } = resolveSkillDirSafe(skillsDir, input.skillName);
+    const check = verifySkillManifest(skillPath, resolvedId);
     if (!check.ok) {
       return {
         success: false,
@@ -314,9 +359,12 @@ export async function copySkillFile(
 
 export async function runSkillScript(
   input: {
-    skillName: string;
-    scriptName: string;
+    skillName?: string;
+    skill?: string;
+    scriptName?: string;
+    script?: string;
     args?: string[];
+    cwd?: string;
     env?: Record<string, string>;
     timeout?: number;
   },
@@ -325,9 +373,19 @@ export async function runSkillScript(
 ): Promise<ToolResult> {
   return new Promise((resolve) => {
     try {
+      const requestedSkill = String(input.skillName || input.skill || '').trim();
+      const requestedScript = String(input.scriptName || input.script || '').trim();
+      if (!requestedSkill || !requestedScript) {
+        resolve({
+          success: false,
+          error: 'skillName and scriptName are required',
+          timestamp: new Date().toISOString()
+        });
+        return;
+      }
       const skillsDir = skillsDirOverride || resolveSkillsDir({});
-      const skillPath = resolveSkillDirSafe(skillsDir, input.skillName);
-      const check = verifySkillManifest(skillPath, input.skillName);
+      const { skillDir: skillPath, resolvedId } = resolveSkillDirSafe(skillsDir, requestedSkill);
+      const check = verifySkillManifest(skillPath, resolvedId);
       if (!check.ok) {
         resolve({
           success: false,
@@ -336,10 +394,35 @@ export async function runSkillScript(
         });
         return;
       }
-      const scriptPath = resolveSafePath(skillPath, input.scriptName, { allowDataSubdir: 'skills' });
-      const safeCwd = _workspaceDir ? resolveSafePath(_workspaceDir, '.', { allowDataSubdir: 'workspace' }) : skillPath;
+      const scriptPath = resolveSafePath(skillPath, requestedScript, { allowDataSubdir: 'skills' });
+      const safeCwd = _workspaceDir
+        ? input.cwd && input.cwd.trim()
+          ? resolveSafePath(_workspaceDir, input.cwd.trim(), { allowDataSubdir: 'workspace' })
+          : resolveSafePath(_workspaceDir, '.', { allowDataSubdir: 'workspace' })
+        : skillPath;
+      if (input.cwd && input.cwd.trim() && !statSync(safeCwd).isDirectory()) {
+        resolve({
+          success: false,
+          error: `Working directory does not exist: ${input.cwd}`,
+          timestamp: new Date().toISOString()
+        });
+        return;
+      }
 
-      // Check if script exists
+      // Check if script exists — if missing, list real available scripts so agents don't loop on ENOENT
+      if (!existsSync(scriptPath)) {
+        const available = listExecutableScripts(skillPath);
+        const hint =
+          available.length > 0
+            ? `Available scripts in "${resolvedId}": ${available.slice(0, 20).join(', ')}${available.length > 20 ? ` (+${available.length - 20} more)` : ''}.`
+            : `Skill "${resolvedId}" has NO executable scripts on disk (0 scripts found). Do NOT retry run_skill_script on "${resolvedId}" — use another skill with scripts (e.g., goharyai-stock or hyperframes) or run_command instead.`;
+        resolve({
+          success: false,
+          error: `ENOENT: script "${requestedScript}" not found in skill "${resolvedId}". ${hint}`,
+          timestamp: new Date().toISOString()
+        });
+        return;
+      }
       statSync(scriptPath);
 
       // Get runtime configuration
@@ -408,16 +491,25 @@ export async function runSkillScript(
       let stderr = '';
 
       child.stdout?.on('data', (data) => {
-        stdout += data.toString();
+        stdout = appendCapped(stdout, data.toString());
       });
 
       child.stderr?.on('data', (data) => {
-        stderr += data.toString();
+        stderr = appendCapped(stderr, data.toString());
       });
 
-      // Timeout handler
+      // Timeout handler (kill full process tree on Windows so ffmpeg/python children don't linger)
       const timeoutId = setTimeout(() => {
-        child.kill();
+        try {
+          if (process.platform === 'win32' && child.pid) {
+            spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 5000 });
+            try { child.kill('SIGKILL'); } catch { /* ignore */ }
+          } else {
+            child.kill('SIGKILL');
+          }
+        } catch {
+          try { child.kill(); } catch { /* ignore */ }
+        }
         resolve({
           success: false,
           error: `انتهت مدة الانتظار (${timeoutMs}ms)`,
@@ -428,12 +520,19 @@ export async function runSkillScript(
       // Process completion
       child.on('close', (code) => {
         clearTimeout(timeoutId);
+        const rawErr = (stderr.trim() || stdout.trim());
+        const detail = rawErr.length > 600 ? rawErr.slice(-600) : rawErr;
+        const errorMsg =
+          code === 0
+            ? undefined
+            : `Script "${requestedScript}" exited with code ${code ?? 'unknown'}${detail ? `: ${detail}` : ''}`;
 
         resolve({
           success: code === 0,
+          error: errorMsg,
           data: {
-            skillName: input.skillName,
-            scriptName: input.scriptName,
+            skillName: requestedSkill,
+            scriptName: requestedScript,
             exitCode: code,
             stdout,
             stderr

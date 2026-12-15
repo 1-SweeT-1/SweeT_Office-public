@@ -3,6 +3,7 @@
  * Isolated WebContentsView for browsing content
  */
 import { WebContentsView, WebContents, BrowserWindow, Rectangle } from 'electron';
+import { EVENT_BROWSER, type BrowserStateEvent } from '../shared/types';
 
 const ALLOWED_BROWSER_COMMANDS = new Set([
   'back',
@@ -54,6 +55,7 @@ export class Browser {
   private view: WebContentsView | null = null;
   private _webContents: WebContents | null = null;
   private currentUrl: string = '';
+  private pendingBounds: Rectangle | null = null;
   private commandHandlers: CommandHandlers = {};
   private window: BrowserWindow;
   private send: (channel: string, data: unknown) => void;
@@ -117,18 +119,31 @@ export class Browser {
       }
 
       if (this._webContents) {
+        this.sendState({ url: safeUrl, loading: true });
         await this._webContents.loadURL(safeUrl);
         this.currentUrl = safeUrl;
 
-        // Emit navigation event
-        this.emit('navigation-changed', { url: safeUrl, timestamp: new Date().toISOString() });
+        this.sendState({
+          url: safeUrl,
+          title: this._webContents.getTitle?.() || '',
+          loading: false,
+          timestamp: new Date().toISOString(),
+        });
       }
     } catch (error) {
-      this.send('browser-error', {
+      const errMsg = error instanceof Error ? error.message : 'خطأ غير معروف';
+      this.sendState({
         url,
-        error: error instanceof Error ? error.message : 'خطأ غير معروف'
+        loading: false,
+        error: errMsg,
+        timestamp: new Date().toISOString(),
       });
+      this.send('browser-error', { url, error: errMsg });
     }
+  }
+
+  private sendState(state: BrowserStateEvent): void {
+    this.send(EVENT_BROWSER, state);
   }
 
   /**
@@ -151,6 +166,7 @@ export class Browser {
    * Set the bounds of the browser view
    */
   setBounds(rect: Rectangle): void {
+    this.pendingBounds = rect;
     if (this.view) {
       this.view.setBounds(rect);
     }
@@ -215,8 +231,8 @@ export class Browser {
     // Attach to main window
     this.window.contentView.addChildView(this.view);
 
-    // Set initial size
-    this.view.setBounds({ x: 0, y: 0, width: 800, height: 600 });
+    // Set initial size (respect previously reported bounds)
+    this.view.setBounds(this.pendingBounds || { x: 0, y: 0, width: 800, height: 600 });
 
     // Block downloads
     (this._webContents.session as any).on('will-download', (event: any) => {
@@ -264,17 +280,25 @@ export class Browser {
 
     const wc: any = this._webContents;
 
+    wc.on('did-start-loading', () => {
+      this.sendState({ url: this.currentUrl, loading: true });
+    });
+
     wc.on('did-finish-load', () => {
-      this.send('browser-navigated', {
+      this.sendState({
         url: this.currentUrl,
+        title: this._webContents?.getTitle?.() || '',
+        loading: false,
         timestamp: new Date().toISOString()
       });
     });
 
     wc.on('did-navigate', (_event: any, url: string) => {
       this.currentUrl = url;
-      this.send('browser-navigated', {
+      this.sendState({
         url: this.currentUrl,
+        title: this._webContents?.getTitle?.() || '',
+        loading: false,
         timestamp: new Date().toISOString()
       });
     });
@@ -287,7 +311,7 @@ export class Browser {
         return;
       }
       event.preventDefault?.();
-      this.send('navigation-blocked', { url });
+      this.sendState({ blockedUrl: url, loading: false, error: `Blocked untrusted URL: ${url}` });
     });
 
     // Block redirects to untrusted URLs
@@ -295,7 +319,7 @@ export class Browser {
       const url = details?.url;
       if (url && !this.isTrustedUrl(url)) {
         event.preventDefault?.();
-        this.send('navigation-blocked', { url });
+        this.sendState({ blockedUrl: url, loading: false, error: `Blocked untrusted redirect: ${url}` });
       }
     });
 
@@ -304,12 +328,15 @@ export class Browser {
       const url = details?.url;
       if (url && !this.isTrustedUrl(url)) {
         event.preventDefault?.();
-        this.send('navigation-blocked', { url });
+        this.sendState({ blockedUrl: url, loading: false, error: `Blocked untrusted frame: ${url}` });
       }
     });
 
     wc.on('render-process-gone', () => {
-      this.send('browser-rendered-process-gone', {
+      this.sendState({
+        crashed: true,
+        loading: false,
+        error: 'Renderer process exited unexpectedly',
         timestamp: new Date().toISOString()
       });
     });

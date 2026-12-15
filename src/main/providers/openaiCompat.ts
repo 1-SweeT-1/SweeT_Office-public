@@ -103,6 +103,15 @@ export async function testConnection(cfg: ProviderConfig, timeoutMs = 10000): Pr
   }
 }
 
+function normalizeModelId(modelId: string, baseUrl?: string): string {
+  const trimmed = String(modelId || '').trim();
+  if (!trimmed) return trimmed;
+  if (baseUrl && /generativelanguage\.googleapis\.com/i.test(baseUrl)) {
+    return trimmed.replace(/^models\//i, '');
+  }
+  return trimmed;
+}
+
 export async function listModels(cfg: ProviderConfig): Promise<string[]> {
   const baseUrl = cfg.baseUrl || 'https://api.openai.com/v1';
   const headers: Record<string, string> = {
@@ -124,7 +133,7 @@ export async function listModels(cfg: ProviderConfig): Promise<string[]> {
     }
 
     const data = await response.json();
-    return (data.data || []).map((m: { id: string }) => m.id);
+    return (data.data || []).map((m: { id: string }) => normalizeModelId(m.id, baseUrl));
   } catch {
     // Return default models if the endpoint fails
     return getFallbackModels(cfg.providerId || 'openai');
@@ -173,26 +182,47 @@ export function createConversation(opts: {
   stream: boolean;
   firstTokenTimeoutMs?: number;
   idleTimeoutMs?: number;
+  initialMessages?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  onDelta?: (partialText: string) => void;
 }): {
   send: (params: {
     user: string;
     images?: string[];
     tools?: Record<string, ToolDefinition>;
+    toolResults?: Array<{ toolCallId: string; name?: string; content: string }>;
     signal?: AbortSignal;
   }) => Promise<ConversationResult>;
 } {
-  const { cfg, systemPrompt, maxTokens, temperature, stream } = opts;
+  const { cfg, systemPrompt, maxTokens, temperature, stream, onDelta } = opts;
   const baseUrl = (cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
 
-  let conversation: {
+  const seedMessages: Array<{
+    role: 'user' | 'assistant' | 'system' | 'tool';
+    content: string | Array<{ type: string; text?: string; image_url?: { url: string } }>;
+    tool_calls?: ToolCall[];
+    tool_call_id?: string;
+    name?: string;
+  }> = [];
+
+  if (Array.isArray(opts.initialMessages)) {
+    for (const m of opts.initialMessages) {
+      if (!m?.content) continue;
+      seedMessages.push({
+        role: m.role === 'assistant' ? 'assistant' : 'user',
+        content: String(m.content),
+      });
+    }
+  }
+
+  const conversation: {
     id: string;
-    messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string | Array<{ type: string; text?: string; image_url?: { url: string } }> }>;
+    messages: typeof seedMessages;
     toolDefinitions: Record<string, ToolDefinition>;
     toolCalls: ToolCall[];
     toolResults: Array<{ id: string; content: string; error?: string }>;
   } = {
     id: `conv_${Date.now()}`,
-    messages: [],
+    messages: seedMessages,
     toolDefinitions: {},
     toolCalls: [],
     toolResults: [],
@@ -203,25 +233,35 @@ export function createConversation(opts: {
       user: string;
       images?: string[];
       tools?: Record<string, ToolDefinition>;
+      toolResults?: Array<{ toolCallId: string; name?: string; content: string }>;
       signal?: AbortSignal;
     }): Promise<ConversationResult> => {
-      const { user, images, tools, signal: callerSignal } = params;
+      const { user, images, tools, toolResults, signal: callerSignal } = params;
 
-      // Build user message content
-      const content: Array<{ type: string; text?: string; image_url?: { url: string } }> = [];
-
-      if (images && images.length > 0) {
-        for (const img of images) {
-          content.push({
-            type: 'image_url',
-            image_url: { url: `data:image/jpeg;base64,${img}` },
+      if (Array.isArray(toolResults) && toolResults.length > 0) {
+        for (const tr of toolResults) {
+          conversation.messages.push({
+            role: 'tool',
+            tool_call_id: tr.toolCallId,
+            ...(tr.name ? { name: tr.name } : {}),
+            content: tr.content,
           });
         }
-      }
-      content.push({ type: 'text', text: user });
+      } else {
+        // Build user message content
+        const content: Array<{ type: string; text?: string; image_url?: { url: string } }> = [];
 
-      // Add user message
-      conversation.messages.push({ role: 'user', content });
+        if (images && images.length > 0) {
+          for (const img of images) {
+            content.push({
+              type: 'image_url',
+              image_url: { url: `data:image/jpeg;base64,${img}` },
+            });
+          }
+        }
+        content.push({ type: 'text', text: user });
+        conversation.messages.push({ role: 'user', content });
+      }
 
       // Store or clear tools provided for this turn
       if (tools) {
@@ -233,17 +273,13 @@ export function createConversation(opts: {
       // Build request body
       const requestBody: Record<string, unknown> = {};
 
-      // Add system prompt once
-      const modelName = cfg.defaultModel || 'gpt-4o';
+      // Add system prompt once into messages for consistent OpenAI-compatible behavior across all models
+      const modelName = normalizeModelId(cfg.defaultModel || 'gpt-4o', baseUrl);
 
       if (cfg.local && !systemPrompt) {
         // Local models often don't need system prompt
       } else if (systemPrompt && !conversation.messages.some(m => m.role === 'system')) {
-        if (modelName.includes('gemini')) {
-          requestBody.system = systemPrompt;
-        } else {
-          conversation.messages.unshift({ role: 'system', content: systemPrompt });
-        }
+        conversation.messages.unshift({ role: 'system', content: systemPrompt });
       }
 
       requestBody.model = modelName;
@@ -399,6 +435,9 @@ export function createConversation(opts: {
                 const delta = parsed.choices?.[0]?.delta;
                 if (delta?.content) {
                   fullText += delta.content;
+                  if (onDelta) {
+                    onDelta(fullText);
+                  }
                 }
 
                 if (delta?.tool_calls) {
@@ -407,7 +446,7 @@ export function createConversation(opts: {
                     let entry = toolCallsByIndex.get(idx);
                     if (!entry) {
                       entry = {
-                        id: '',
+                        id: tc.id || `call_${idx}`,
                         type: 'function',
                         function: { name: '', arguments: '' },
                       };
@@ -436,8 +475,11 @@ export function createConversation(opts: {
 
           const turnToolCalls: ToolCall[] = Array.from(toolCallsByIndex.entries())
             .sort(([a], [b]) => a - b)
-            .map(([, tc]) => tc)
-            .filter((tc) => Boolean(tc.id && tc.function.name));
+            .map(([idx, tc]) => ({
+              ...tc,
+              id: tc.id || `call_${idx}`,
+            }))
+            .filter((tc) => Boolean(tc.function.name));
 
           conversation.toolCalls = turnToolCalls;
 
@@ -445,7 +487,11 @@ export function createConversation(opts: {
             throw new Error('Provider closed stream early with empty response');
           }
 
-          conversation.messages.push({ role: 'assistant', content: fullText });
+          conversation.messages.push({
+            role: 'assistant',
+            content: fullText,
+            ...(turnToolCalls.length > 0 ? { tool_calls: turnToolCalls } : {}),
+          });
           const durationMs = Date.now() - startedAt;
           const ttftMs = firstTokenAt !== undefined ? firstTokenAt - startedAt : durationMs;
 
@@ -483,7 +529,11 @@ export function createConversation(opts: {
             }
           }
           conversation.toolCalls = toolCalls;
-          conversation.messages.push({ role: 'assistant', content: text || '' });
+          conversation.messages.push({
+            role: 'assistant',
+            content: text || '',
+            ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+          });
 
           return {
             text,
@@ -530,7 +580,7 @@ export async function sendToolResults(
     ];
   }
 
-  const modelName = cfg.defaultModel || 'gpt-4o';
+  const modelName = normalizeModelId(cfg.defaultModel || 'gpt-4o', baseUrl);
 
   requestBody.model = modelName;
   requestBody.max_tokens = opts.maxTokens || 4096;

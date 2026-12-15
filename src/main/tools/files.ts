@@ -251,7 +251,7 @@ export async function writeFile(input: { path: string; content: string; createDi
   try {
     const safePath = resolveSafePath(workspaceDir, input.path);
 
-    if (input.createDirs) {
+    if (input.createDirs !== false) {
       const parentDir = join(safePath, '..');
       mkdirSync(parentDir, { recursive: true });
     }

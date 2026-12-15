@@ -19,7 +19,7 @@ const TitleBar: React.FC<TitleBarProps> = ({ navPinned, onTogglePin }) => {
   };
 
   const pageLabel: Record<string, { ar: string; en: string }> = {
-    office: { ar: 'مكتبة العمل', en: 'Office' },
+    office: { ar: 'مكتب العمل', en: 'Office' },
     runs: { ar: 'التنفيذات', en: 'Runs' },
     agents: { ar: 'الوكلاء', en: 'Agents' },
     models: { ar: 'النماذج', en: 'Models' },

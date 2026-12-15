@@ -2,20 +2,54 @@
  * Skills runtime and discovery for SweeT Office
  */
 import { join, resolve } from 'path';
-import { readdirSync, readFileSync, existsSync } from 'fs';
+import { readdirSync, readFileSync, existsSync, renameSync, mkdirSync, cpSync, rmSync } from 'fs';
 import { execFileSync } from 'child_process';
+import type { ArchivedSkillGroup, ArchivedSkillItem } from '../shared/contracts';
 
+// Parse YAML frontmatter including single-line and multi-line folded/literal block scalars
 function parseFrontmatter(content: string): Record<string, string> {
   const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
   if (!match) return {};
   const data: Record<string, string> = {};
-  for (const line of match[1].split(/\r?\n/)) {
-    const colon = line.indexOf(':');
-    if (colon <= 0) continue;
-    const key = line.slice(0, colon).trim();
-    const val = line.slice(colon + 1).trim().replace(/^["']|["']$/g, '');
-    if (key) data[key] = val;
+  const lines = match[1].split(/\r?\n/);
+  let currentKey = '';
+  let blockMode: '' | '|' | '>' = '';
+  let buffer: string[] = [];
+
+  const flush = () => {
+    if (!currentKey) return;
+    const joined = blockMode === '|'
+      ? buffer.join('\n')
+      : buffer.map((l) => l.trim()).filter(Boolean).join(' ');
+    data[currentKey] = joined.trim().replace(/^["']|["']$/g, '');
+    currentKey = '';
+    blockMode = '';
+    buffer = [];
+  };
+
+  for (const line of lines) {
+    if (currentKey && (/^\s+/.test(line) || line.trim() === '')) {
+      buffer.push(line.replace(/^\s+/, ''));
+      continue;
+    }
+    const keyMatch = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+    if (!keyMatch) continue;
+    flush();
+    const key = keyMatch[1].trim();
+    const rest = keyMatch[2].trim();
+    if (rest === '|' || rest === '|-' || rest === '>' || rest === '>-') {
+      currentKey = key;
+      blockMode = rest.startsWith('|') ? '|' : '>';
+      buffer = [];
+    } else if (rest === '') {
+      currentKey = key;
+      blockMode = '>';
+      buffer = [];
+    } else {
+      data[key] = rest.replace(/^["']|["']$/g, '');
+    }
   }
+  flush();
   return data;
 }
 
@@ -33,6 +67,7 @@ export interface SkillsSettings {
  */
 export interface SkillInfo {
   name: string;
+  dirName?: string;
   description: string;
   version?: string;
   author?: string;
@@ -100,7 +135,7 @@ export function scanSkills(dir: string): SkillInfo[] {
     const skills: SkillInfo[] = [];
 
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
+      if (!entry.isDirectory() || entry.name.startsWith('_') || entry.name.startsWith('.')) continue;
 
       const skillDir = join(dir, entry.name);
       const skillMdPath = join(skillDir, 'SKILL.md');
@@ -113,6 +148,7 @@ export function scanSkills(dir: string): SkillInfo[] {
           skills.push({
             ...data,
             name: data.name,
+            dirName: entry.name,
             description: data.description,
             version: data.version,
             author: data.author,
@@ -130,6 +166,129 @@ export function scanSkills(dir: string): SkillInfo[] {
   } catch {
     return [];
   }
+}
+
+const SAFE_ARCHIVE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
+function readArchivedSkillItem(skillDir: string, dirName: string, group: string): ArchivedSkillItem {
+  const skillMdPath = join(skillDir, 'SKILL.md');
+  let name = dirName;
+  let description = '';
+  let version = '1.0.0';
+  try {
+    if (existsSync(skillMdPath)) {
+      const data = parseFrontmatter(readFileSync(skillMdPath, 'utf-8'));
+      if (data.name) name = data.name;
+      if (data.description) description = data.description;
+      if (data.version) version = data.version;
+    }
+  } catch {
+    // Keep folder fallback metadata
+  }
+  return { id: dirName, dirName, name, description, version, group };
+}
+
+/**
+ * List skills organized under `<skillsDir>/_archive` (grouped or direct).
+ */
+export function listArchivedSkills(skillsDir: string): ArchivedSkillGroup[] {
+  try {
+    const archiveRoot = join(resolve(skillsDir), '_archive');
+    if (!existsSync(archiveRoot)) return [];
+    const groups = new Map<string, ArchivedSkillItem[]>();
+
+    for (const entry of readdirSync(archiveRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const entryPath = join(archiveRoot, entry.name);
+      if (existsSync(join(entryPath, 'SKILL.md'))) {
+        const list = groups.get('ungrouped') || [];
+        list.push(readArchivedSkillItem(entryPath, entry.name, 'ungrouped'));
+        groups.set('ungrouped', list);
+        continue;
+      }
+      const items: ArchivedSkillItem[] = [];
+      for (const child of readdirSync(entryPath, { withFileTypes: true })) {
+        if (!child.isDirectory() || child.name.startsWith('.')) continue;
+        items.push(readArchivedSkillItem(join(entryPath, child.name), child.name, entry.name));
+      }
+      if (items.length > 0) {
+        items.sort((a, b) => a.name.localeCompare(b.name));
+        groups.set(entry.name, items);
+      }
+    }
+
+    return Array.from(groups.entries())
+      .map(([group, skills]) => ({ group, skills }))
+      .sort((a, b) => a.group.localeCompare(b.group));
+  } catch {
+    return [];
+  }
+}
+
+function moveDirSafe(src: string, dest: string): void {
+  try {
+    renameSync(src, dest);
+  } catch {
+    cpSync(src, dest, { recursive: true });
+    rmSync(src, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Restore a single archived skill or an entire group from `<skillsDir>/_archive` back to `<skillsDir>`.
+ */
+export function restoreArchivedSkill(
+  skillsDir: string,
+  target: string,
+  group?: string,
+  onRestored?: (skillDir: string, skillId: string) => void
+): { ok: boolean; restored: string[]; error?: string } {
+  const cleanTarget = String(target || '').trim();
+  const cleanGroup = String(group || '').trim();
+  if (!SAFE_ARCHIVE_NAME_RE.test(cleanTarget) || cleanTarget.includes('..')) {
+    return { ok: false, restored: [], error: `Invalid archived skill/group name: ${target}` };
+  }
+  if (cleanGroup && cleanGroup !== '__group__' && cleanGroup !== 'ungrouped' && (!SAFE_ARCHIVE_NAME_RE.test(cleanGroup) || cleanGroup.includes('..'))) {
+    return { ok: false, restored: [], error: `Invalid archive group: ${group}` };
+  }
+
+  const root = resolve(skillsDir);
+  const archiveRoot = join(root, '_archive');
+  const restored: string[] = [];
+
+  if (cleanGroup === '__group__') {
+    const groupDir = join(archiveRoot, cleanTarget);
+    if (!existsSync(groupDir)) {
+      return { ok: false, restored: [], error: `Archive group not found: ${cleanTarget}` };
+    }
+    for (const child of readdirSync(groupDir, { withFileTypes: true })) {
+      if (!child.isDirectory() || !SAFE_ARCHIVE_NAME_RE.test(child.name)) continue;
+      const dest = join(root, child.name);
+      if (existsSync(dest)) continue;
+      moveDirSafe(join(groupDir, child.name), dest);
+      onRestored?.(dest, child.name);
+      restored.push(child.name);
+    }
+    return restored.length > 0
+      ? { ok: true, restored }
+      : { ok: false, restored: [], error: `No restorable skills found in ${cleanTarget}` };
+  }
+
+  const src =
+    cleanGroup && cleanGroup !== 'ungrouped'
+      ? join(archiveRoot, cleanGroup, cleanTarget)
+      : join(archiveRoot, cleanTarget);
+  if (!existsSync(src)) {
+    return { ok: false, restored: [], error: `Archived skill not found: ${cleanTarget}` };
+  }
+  const dest = join(root, cleanTarget);
+  if (existsSync(dest)) {
+    return { ok: false, restored: [], error: `Skill already active: ${cleanTarget}` };
+  }
+  mkdirSync(root, { recursive: true });
+  moveDirSafe(src, dest);
+  onRestored?.(dest, cleanTarget);
+  return { ok: true, restored: [cleanTarget] };
 }
 
 export function findSystemNode(): string | null {
@@ -155,10 +314,7 @@ export function missingNodeError(): string {
   return 'Node.js is required to run JavaScript skill scripts. Please install Node.js from https://nodejs.org/ and ensure it is in PATH.';
 }
 
-export function findSystemPython(): string | null {
-  const candidates = process.platform === 'win32'
-    ? ['python.exe', 'python3.exe']
-    : ['python3', 'python'];
+export function findSystemBinary(candidates: string[]): string | null {
   const pathDirs = (process.env.PATH || '').split(process.platform === 'win32' ? ';' : ':').filter(Boolean);
   for (const dir of pathDirs) {
     for (const exe of candidates) {
@@ -169,6 +325,13 @@ export function findSystemPython(): string | null {
     }
   }
   return null;
+}
+
+export function findSystemPython(): string | null {
+  const candidates = process.platform === 'win32'
+    ? ['python.exe', 'python3.exe']
+    : ['python3', 'python'];
+  return findSystemBinary(candidates);
 }
 
 export function missingPythonError(): string {
@@ -188,6 +351,8 @@ export function scriptRuntime(): {
   python: string | null;
   ffmpeg: string | null;
   ffprobe: string | null;
+  systemFfmpeg: string | null;
+  systemFfprobe: string | null;
   runtimeDir: string;
   env: NodeJS.ProcessEnv;
   stdio: 'inherit' | 'pipe' | 'ignore';
@@ -197,17 +362,23 @@ export function scriptRuntime(): {
   const pythonPath = findSystemPython();
   const sep = process.platform === 'win32' ? ';' : ':';
   const extraPath = `${paths.binDir}${sep}${paths.runtimeDir}`;
+  const exeExt = process.platform === 'win32' ? '.exe' : '';
+  const bundledFfmpeg = existsSync(paths.ffmpegPath) ? paths.ffmpegPath : null;
+  const bundledFfprobe = existsSync(paths.ffprobePath) ? paths.ffprobePath : null;
 
   return {
     execPath: nodePath,
     node: nodePath,
     python: pythonPath,
-    ffmpeg: existsSync(paths.ffmpegPath) ? paths.ffmpegPath : null,
-    ffprobe: existsSync(paths.ffprobePath) ? paths.ffprobePath : null,
+    ffmpeg: bundledFfmpeg,
+    ffprobe: bundledFfprobe,
+    systemFfmpeg: bundledFfmpeg || findSystemBinary([`ffmpeg${exeExt}`]),
+    systemFfprobe: bundledFfprobe || findSystemBinary([`ffprobe${exeExt}`]),
     runtimeDir: paths.runtimeDir,
     env: {
       NODE_PATH: paths.runtimeDir,
       PYTHONPATH: paths.runtimeDir,
+      PYTHONDONTWRITEBYTECODE: '1',
       PATH: process.env.PATH ? `${extraPath}${sep}${process.env.PATH}` : extraPath,
     },
     stdio: 'pipe',
