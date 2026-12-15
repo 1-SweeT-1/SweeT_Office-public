@@ -75,7 +75,7 @@ const TOOL_SECTIONS = [
 ];
 
 const SkillsPage: React.FC = () => {
-  const { lang, settings, updateSettings, activeCompany } = useAppStore();
+  const { lang, settings, updateSettings } = useAppStore();
   const isAr = lang === 'ar';
 
   const [activeTab, setActiveTab] = useState<LibraryTab>('skills');
@@ -85,6 +85,7 @@ const SkillsPage: React.FC = () => {
   const [repoQuery, setRepoQuery] = useState('');
   const [repoCategory, setRepoCategory] = useState('');
   const [skillsOnly, setSkillsOnly] = useState(false);
+  const [repoSort, setRepoSort] = useState<'stars' | 'name'>('stars');
   const [repoResults, setRepoResults] = useState<any[]>([]);
   const [inspectedRepo, setInspectedRepo] = useState<{
     repo: string;
@@ -102,6 +103,8 @@ const SkillsPage: React.FC = () => {
   const [archiveNotice, setArchiveNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [skillDomain, setSkillDomain] = useState<string>('all');
   const [expandedSkillIds, setExpandedSkillIds] = useState<Record<string, boolean>>({});
+  const [envDrawerOpen, setEnvDrawerOpen] = useState(false);
+  const [inspectedSkillId, setInspectedSkillId] = useState<string | null>(null);
   const [trustModal, setTrustModal] = useState<{
     skillId: string;
     files: Array<{
@@ -396,7 +399,7 @@ const SkillsPage: React.FC = () => {
   return (
     <div style={{ display: 'grid', gap: 'var(--space-4)' }}>
       {/* Library Sub-navigation */}
-      <div className="tabs" style={{ display: 'flex', gap: 20, borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
+      <div className="tabs">
         {(
           [
             { id: 'skills', ar: 'المهارات', en: 'Skills' },
@@ -445,6 +448,36 @@ const SkillsPage: React.FC = () => {
             </div>
           </div>
 
+          {/* V2 Compact 1-Line Runtime & Folder Strip (Skills appear first!) */}
+          {(() => {
+            const rt = describeRuntimeStatus(runtime, isAr);
+            return (
+              <div className="v2-env-strip">
+                <div className="row wrap" style={{ gap: 6 }}>
+                  <strong style={{ fontSize: 12 }}>{isAr ? 'مجلد مصدر المهارات' : 'Skills Source Folder'}:</strong>
+                  <span className={rt.node.available ? 'badge ok' : 'badge warn'}>Node.js {rt.node.available ? '✓' : '!'}</span>
+                  <span className="badge ok">Chrome ✓</span>
+                  <span className={(runtime.ffmpeg || runtime.systemFfmpeg) ? 'badge ok' : 'badge warn'}>
+                    FFmpeg {(runtime.ffmpeg || runtime.systemFfmpeg) ? '✓' : '!'}
+                  </span>
+                  <span className={rt.python.available ? 'badge ok' : 'badge warn'}>Python {rt.python.available ? '✓' : '!'}</span>
+                </div>
+                <div className="row wrap" style={{ gap: 6 }}>
+                  <button type="button" className="btn ghost sm" onClick={handleRefreshSkills} disabled={refreshing}>
+                    <RefreshCw size={13} className={refreshing ? 'spin' : ''} />
+                    <span>{t('refresh')}</span>
+                  </button>
+                  <button type="button" className="btn ghost sm" onClick={() => setEnvDrawerOpen((v) => !v)}>
+                    <FolderOpen size={13} />
+                    <span>{envDrawerOpen ? (isAr ? 'إخفاء إعدادات المجلد ▴' : 'Hide Folder & Env ▴') : (isAr ? 'إعدادات المجلد والبيئة ▾' : 'Folder & Env ▾')}</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {envDrawerOpen && (
+          <>
           {/* Built-in skills & scripts toggle card */}
           <div className="card pad-lg" style={{ display: 'grid', gap: 16 }}>
             <div className="row between wrap" style={{ gap: 12 }}>
@@ -621,6 +654,8 @@ const SkillsPage: React.FC = () => {
               ))}
             </div>
           </div>
+          </>
+          )}
 
           {/* Search Bar */}
           <div className="search-field">
@@ -665,20 +700,28 @@ const SkillsPage: React.FC = () => {
           </div>
 
           {filteredSkills.length === 0 ? (
-            <div className="card empty">
+            <div className="card empty" style={{ maxWidth: 560, margin: '12px auto', width: '100%' }}>
               <div className="icon">
                 <Wrench size={22} />
               </div>
-              <h3>{t('no_skills')}</h3>
-              <p className="muted">{t('no_skills_sub')}</p>
+              <h3>{isAr ? 'لا توجد مهارات مؤرشفة' : 'No archived skills'}</h3>
+              <p className="muted">
+                {isAr ? 'أي مهارة تنقلها إلى مجلد _archive ستظهر هنا للاستعادة.' : 'Skills moved under _archive appear here for restore.'}
+              </p>
+              <button type="button" className="btn ghost sm" onClick={() => setActiveTab('skills')}>
+                <span>{isAr ? 'العودة إلى المهارات المثبتة' : 'Back to installed skills'}</span>
+              </button>
             </div>
-          ) : (
+          ) : (() => {
+            const inspectedSkill = inspectedSkillId ? (filteredSkills.find((s) => s.id === inspectedSkillId) || null) : null;
+            return (
+            <div className="v2-split-inspector">
             <div
               className="grid cols"
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 290px), 1fr))',
-                gap: 14,
+                gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))',
+                gap: 12,
                 minWidth: 0,
               }}
             >
@@ -688,9 +731,9 @@ const SkillsPage: React.FC = () => {
                 return (
                 <div
                   key={skill.id}
-                  className="card repo-card"
-                  style={{ cursor: 'pointer', minWidth: 0, overflowWrap: 'anywhere', display: 'grid', gap: 10 }}
-                  onClick={() => setSelectedSkill(skill)}
+                  className={`card repo-card ${inspectedSkill?.id === skill.id ? 'v2-selected' : ''}`}
+                  style={{ cursor: 'pointer', minWidth: 0, overflowWrap: 'anywhere', display: 'grid', gap: 9, padding: '11px 13px' }}
+                  onClick={() => setInspectedSkillId(skill.id)}
                 >
                   <div className="row between wrap" style={{ gap: 8, minWidth: 0 }}>
                     <strong className="ltr" style={{ minWidth: 0, overflowWrap: 'anywhere', flex: '1 1 140px' }}>
@@ -789,7 +832,66 @@ const SkillsPage: React.FC = () => {
                 </div>
               );})}
             </div>
-          )}
+
+            {inspectedSkill ? (
+              <aside className="v2-inspector-card" aria-label={isAr ? 'معاينة المهارة' : 'Skill Inspector'}>
+                <div className="row between">
+                  <strong className="ltr" style={{ fontSize: 14, overflowWrap: 'anywhere' }}>{inspectedSkill.name}</strong>
+                  <span className={`badge ${inspectedSkill.trusted === false ? 'warn' : inspectedSkill.enabled ? 'ok' : 'warn'}`}>
+                    {inspectedSkill.trusted === false
+                      ? (isAr ? 'غير موثوق' : 'Untrusted')
+                      : inspectedSkill.enabled ? t('enabled') : t('disabled')}
+                  </span>
+                </div>
+                <p className="small" dir="auto" style={{ margin: 0, lineHeight: 1.6, color: 'var(--text-2)' }}>
+                  {inspectedSkill.description || t('no_skills')}
+                </p>
+                <div className="card" style={{ padding: '8px 10px', display: 'grid', gap: 4 }}>
+                  <span className="small muted">{isAr ? 'الإصدار والمصدر' : 'Version & Source'}</span>
+                  <div className="row between small">
+                    <span className="ltr">v{inspectedSkill.version || '1.0'}</span>
+                    <span className="badge">{inspectedSkill.dirName || inspectedSkill.id}</span>
+                  </div>
+                </div>
+                <div className="row" style={{ gap: 6 }}>
+                  <button type="button" className="btn primary sm grow" onClick={() => setSelectedSkill(inspectedSkill)}>
+                    <span>{isAr ? 'عرض التعليمات الكاملة' : 'Inspect SKILL.md'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    onClick={() => handleToggleSkill(inspectedSkill.id)}
+                  >
+                    {inspectedSkill.enabled ? (isAr ? 'إيقاف' : 'Disable') : (isAr ? 'تفعيل' : 'Enable')}
+                  </button>
+                </div>
+              </aside>
+            ) : (
+              <aside className="v2-inspector-card" aria-label={isAr ? 'ملخص المهارات' : 'Skills Overview'}>
+                <div className="row between">
+                  <strong style={{ fontSize: 13.5 }}>{isAr ? '🧩 ملخص المهارات' : '🧩 Skills Overview'}</strong>
+                  <span className="badge ok">{filteredSkills.filter((s) => s.enabled).length} / {filteredSkills.length}</span>
+                </div>
+                <p className="small muted" style={{ margin: 0, lineHeight: 1.6 }}>
+                  {isAr
+                    ? 'اضغط على أي مهارة من القائمة لمعاينة وصفها وإصدارها والتحكم في تفعيلها أو فتح تعليماتها الكاملة.'
+                    : 'Click any skill card to inspect its description, status, and full SKILL.md instructions here.'}
+                </p>
+                <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <div className="v2-stat-card">
+                    <span className="k">{isAr ? 'مفعّلة' : 'Active'}</span>
+                    <span className="v" style={{ color: 'var(--ok)' }}>{filteredSkills.filter((s) => s.enabled).length}</span>
+                  </div>
+                  <div className="v2-stat-card">
+                    <span className="k">{isAr ? 'تحتاج مراجعة' : 'Review'}</span>
+                    <span className="v">{filteredSkills.filter((s) => s.trusted === false).length}</span>
+                  </div>
+                </div>
+              </aside>
+            )}
+            </div>
+            );
+          })()}
         </>
       )}
 
@@ -817,7 +919,7 @@ const SkillsPage: React.FC = () => {
           )}
 
           {archiveGroups.length === 0 ? (
-            <div className="card empty">
+            <div className="card empty" style={{ maxWidth: 560, margin: '12px auto', width: '100%' }}>
               <div className="icon">
                 <Wrench size={22} />
               </div>
@@ -825,6 +927,9 @@ const SkillsPage: React.FC = () => {
               <p className="muted">
                 {isAr ? 'أي مهارة تنقلها إلى مجلد _archive ستظهر هنا للاستعادة.' : 'Skills moved under _archive appear here for restore.'}
               </p>
+              <button type="button" className="btn ghost sm" onClick={() => setActiveTab('skills')}>
+                <span>{isAr ? 'العودة إلى المهارات المثبتة' : 'Back to installed skills'}</span>
+              </button>
             </div>
           ) : (
             <div style={{ display: 'grid', gap: 14 }}>
@@ -911,25 +1016,25 @@ const SkillsPage: React.FC = () => {
       )}
 
       {activeTab === 'explore' && (
-        <div style={{ display: 'grid', gap: 16 }}>
+        <div style={{ display: 'grid', gap: 14 }}>
           <div className="page-head">
             <div>
               <h1>{isAr ? 'مستكشف الريبوهات' : 'Repo Explorer'}</h1>
               <p className="subtitle">
                 {isAr
-                  ? 'يبحث في فهرس منتقى من آلاف المستودعات المفتوحة. ريبو المهارات يُثبّت في مكتبتك بعد عرض ملفاته؛ أي ريبو آخر يُفتح للقراءة فقط.'
-                  : 'Searches a curated index of open repositories. Skill repos can be installed to your library.'}
+                  ? 'ابحث في مستودعات GitHub المفتوحة أو الصق owner/repo مباشرة، وافحص الملفات قبل التثبيت.'
+                  : 'Search open GitHub skill repos or paste owner/repo directly, and inspect files before installing.'}
               </p>
             </div>
           </div>
 
-          <div className="explore-bar" style={{ gap: 10 }}>
+          <div className="explore-bar" style={{ gap: 8 }}>
             <div className="search-field grow">
               <Search size={16} />
               <input
                 type="text"
                 className="input"
-                placeholder={isAr ? 'ابحث: فيديو، SEO، تصميم، n8n...' : 'Search: video, SEO, design, n8n...'}
+                placeholder={isAr ? 'ابحث (فيديو، SEO، تصميم) أو الصق owner/repo...' : 'Search (video, SEO, design) or paste owner/repo...'}
                 value={repoQuery}
                 onChange={(e) => setRepoQuery(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') handleSearchRepos(); }}
@@ -937,7 +1042,7 @@ const SkillsPage: React.FC = () => {
             </div>
             <select
               className="select"
-              style={{ width: 170 }}
+              style={{ width: 160 }}
               value={repoCategory}
               onChange={(e) => {
                 setRepoCategory(e.target.value);
@@ -950,6 +1055,15 @@ const SkillsPage: React.FC = () => {
               <option value="Developer tools">Developer tools</option>
               <option value="Security and privacy">Security and privacy</option>
             </select>
+            <select
+              className="select"
+              style={{ width: 145 }}
+              value={repoSort}
+              onChange={(e) => setRepoSort(e.target.value as 'stars' | 'name')}
+            >
+              <option value="stars">{isAr ? '★ الأكثر نجوماً' : '★ Most stars'}</option>
+              <option value="name">{isAr ? 'أبجدياً (A-Z)' : 'Name (A-Z)'}</option>
+            </select>
             <button
               type="button"
               className={`btn ${skillsOnly ? 'primary' : 'ghost'}`}
@@ -958,9 +1072,25 @@ const SkillsPage: React.FC = () => {
               <span>{isAr ? 'مهارات فقط' : 'Skills only'}</span>
             </button>
             <button className="btn primary" onClick={() => handleSearchRepos()} disabled={searchingRepos}>
-              <Search size={16} />
-              {t('search')}
+              <Search size={15} />
+              <span>{t('search')}</span>
             </button>
+            {(() => {
+              const cleaned = repoQuery.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\/+$/, '');
+              const isDirectRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleaned);
+              if (!isDirectRepo) return null;
+              return (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={installingRepo === cleaned}
+                  onClick={() => handleInstallSkill(cleaned)}
+                >
+                  <Download size={14} />
+                  <span>{isAr ? `تثبيت ${cleaned}` : `Install ${cleaned}`}</span>
+                </button>
+              );
+            })()}
           </div>
 
           <div className="row wrap" style={{ gap: 6 }}>
@@ -986,109 +1116,248 @@ const SkillsPage: React.FC = () => {
           )}
 
           {(() => {
-            const visibleRepos = skillsOnly
+            const baseList = skillsOnly
               ? repoResults.filter((r: any) =>
                   `${r.category || ''} ${r.line || ''} ${(r.topics || []).join(' ')}`
                     .toLowerCase()
                     .includes('skill')
                 )
               : repoResults;
+            const visibleRepos = [...baseList].sort((a: any, b: any) =>
+              repoSort === 'stars'
+                ? Number(b.stars || 0) - Number(a.stars || 0)
+                : String(a.repo || '').localeCompare(String(b.repo || ''))
+            );
+
+            const inspectOne = async (repoName: string) => {
+              const res = await window.api?.inspectRepo?.({ repo: repoName });
+              if (res?.ok && res.value) {
+                const val = res.value as any;
+                const files = Array.isArray(val.files) ? val.files : [];
+                const totalSize = files.reduce((acc: number, f: any) => acc + (Number(f.size) || 0), 0);
+                setInspectedRepo({ repo: repoName, files, totalSize, skillPreview: val.skillPreview });
+              }
+            };
+
             if (visibleRepos.length > 0) {
               return (
                 <>
                   <div className="small muted">
                     {isAr ? `${visibleRepos.length} نتيجة` : `${visibleRepos.length} results`}
                   </div>
-                  <div className="repo-skills">
-                    {visibleRepos.map((r: any) => (
-                      <div key={r.repo} className="card repo-card" style={{ display: 'grid', gap: 10 }}>
-                        <div className="row between">
-                          <span className="small muted">{Number(r.stars || 0).toLocaleString()} ☆</span>
-                          <strong className="ltr">{r.repo}</strong>
-                        </div>
-                        {(r.line || r.description) && (
-                          <p className="small" style={{ margin: 0 }}>{r.line || r.description}</p>
-                        )}
-                        <div className="row wrap small muted" style={{ gap: 6 }}>
-                          {r.lastCommit && <span>{String(r.lastCommit).slice(0, 10)}</span>}
-                          {r.language && <span>{r.language}</span>}
-                          {r.topics?.[0] && <span className="badge">{r.topics[0]}</span>}
-                        </div>
-                        <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
-                          <button
-                            type="button"
-                            className="btn sm ghost"
-                            onClick={() => window.api?.openExternal?.(r.url || `https://github.com/${r.repo}`)}
+                  <div className="v2-split-inspector">
+                    <div className="v2-repo-grid">
+                      {visibleRepos.map((r: any) => {
+                        const parts = String(r.repo || '').split('/');
+                        const owner = parts.length > 1 ? parts[0] : '';
+                        const name = parts.length > 1 ? parts.slice(1).join('/') : String(r.repo || '');
+                        const starsNum = Number(r.stars || 0);
+                        const starsFmt = starsNum >= 1000 ? `${(starsNum / 1000).toFixed(1)}k` : String(starsNum);
+                        const isSel = inspectedRepo?.repo === r.repo;
+                        return (
+                          <div
+                            key={r.repo}
+                            className={`card repo-card ${isSel ? 'v2-selected' : ''}`}
+                            style={{ display: 'grid', gap: 10, alignContent: 'space-between', cursor: 'pointer', minWidth: 0 }}
+                            onClick={() => inspectOne(r.repo)}
                           >
-                            <span>GitHub</span>
-                            <ExternalLink size={12} />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn sm ghost"
-                            onClick={async () => {
-                              const res = await window.api?.inspectRepo?.({ repo: r.repo });
-                              if (res?.ok && res.value) {
-                                const val = res.value as any;
-                                const files = Array.isArray(val.files) ? val.files : [];
-                                const totalSize = files.reduce((acc: number, f: any) => acc + (Number(f.size) || 0), 0);
-                                setInspectedRepo({ repo: r.repo, files, totalSize, skillPreview: val.skillPreview });
-                              }
-                            }}
-                          >
-                            <span>{isAr ? 'فحص' : 'Inspect'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="btn sm ghost"
-                            disabled={installingRepo === r.repo}
-                            onClick={() => handleInstallSkill(r.repo)}
-                          >
-                            <Download size={13} />
-                            <span>
-                              {installingRepo === r.repo
-                                ? isAr ? 'جاري التثبيت...' : 'Installing...'
-                                : isAr ? 'تثبيت' : 'Install'}
-                            </span>
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  {inspectedRepo && (
-                    <div className="card pad-lg" style={{ display: 'grid', gap: 10 }}>
-                      <div className="row between">
-                        <strong className="ltr">{inspectedRepo.repo}</strong>
-                        <span className="small muted">
-                          {inspectedRepo.files.length} {isAr ? 'ملف' : 'files'} ({inspectedRepo.totalSize || 0} bytes)
-                        </span>
-                      </div>
-                      {inspectedRepo.skillPreview && (
-                        <pre
-                          dir="auto"
-                          style={{
-                            margin: 0,
-                            padding: 10,
-                            borderRadius: 8,
-                            background: 'var(--bg-2, rgba(0,0,0,0.25))',
-                            maxHeight: 200,
-                            overflow: 'auto',
-                            whiteSpace: 'pre-wrap',
-                            fontSize: 12,
-                          }}
-                        >
-                          {inspectedRepo.skillPreview}
-                        </pre>
-                      )}
-                      <ul className="small ltr" style={{ margin: 0, paddingInlineStart: 18, maxHeight: 160, overflow: 'auto' }}>
-                        {inspectedRepo.files.slice(0, 30).map((f) => (
-                          <li key={f.path}>
-                            {f.path} {typeof f.size === 'number' ? `(${f.size} B)` : ''}
-                          </li>
-                        ))}
-                      </ul>
+                            <div style={{ display: 'grid', gap: 8 }}>
+                              <div className="row between" style={{ gap: 8, alignItems: 'flex-start' }}>
+                                <span
+                                  className="badge"
+                                  style={{
+                                    color: '#fbbf24',
+                                    borderColor: 'rgba(245, 158, 11, 0.35)',
+                                    background: 'rgba(245, 158, 11, 0.1)',
+                                    fontVariantNumeric: 'tabular-nums',
+                                    flexShrink: 0,
+                                  }}
+                                  title={`${starsNum.toLocaleString()} stars`}
+                                >
+                                  ★ {starsFmt}
+                                </span>
+                                <div className="ltr" style={{ textAlign: 'left', minWidth: 0 }}>
+                                  {owner && <div className="small muted" style={{ fontSize: 11 }}>{owner}/</div>}
+                                  <strong style={{ fontSize: 13.5, overflowWrap: 'anywhere' }}>{name}</strong>
+                                </div>
+                              </div>
+                              {(r.line || r.description) && (
+                                <p
+                                  className="small muted ltr"
+                                  style={{
+                                    margin: 0,
+                                    textAlign: 'left',
+                                    display: '-webkit-box',
+                                    WebkitLineClamp: 2,
+                                    WebkitBoxOrient: 'vertical',
+                                    overflow: 'hidden',
+                                  }}
+                                >
+                                  {r.line || r.description}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="row between wrap" style={{ gap: 6, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+                              <div className="row wrap small muted" style={{ gap: 6 }}>
+                                {r.language && <span>{r.language}</span>}
+                                {r.lastCommit && <span>· {String(r.lastCommit).slice(0, 10)}</span>}
+                              </div>
+                              <div className="row" style={{ gap: 6 }} onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  className="btn sm ghost"
+                                  onClick={() => window.api?.openExternal?.(r.url || `https://github.com/${r.repo}`)}
+                                  title="GitHub"
+                                >
+                                  <ExternalLink size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn sm ghost"
+                                  onClick={() => inspectOne(r.repo)}
+                                >
+                                  <span>{isAr ? 'فحص' : 'Inspect'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn sm primary"
+                                  disabled={installingRepo === r.repo}
+                                  onClick={() => handleInstallSkill(r.repo)}
+                                >
+                                  <Download size={12} />
+                                  <span>
+                                    {installingRepo === r.repo
+                                      ? isAr ? 'تثبيت...' : '...'
+                                      : isAr ? 'تثبيت' : 'Install'}
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  )}
+
+                    <div className="v2-inspector-card">
+                      {inspectedRepo ? (
+                        <>
+                          <div className="row between" style={{ gap: 8 }}>
+                            <strong className="ltr" style={{ fontSize: 13.5, overflowWrap: 'anywhere' }}>{inspectedRepo.repo}</strong>
+                            <span className="badge" style={{ flexShrink: 0 }}>
+                              {inspectedRepo.files.length} {isAr ? 'ملف' : 'files'}
+                            </span>
+                          </div>
+                          <div className="small muted ltr" style={{ textAlign: 'left' }}>
+                            {(inspectedRepo.totalSize || 0).toLocaleString()} bytes
+                          </div>
+                          {(() => {
+                            const matchedCard = repoResults.find((x: any) => x.repo === inspectedRepo.repo);
+                            const hay = `${inspectedRepo.repo} ${matchedCard?.line || matchedCard?.description || ''} ${(matchedCard?.topics || []).join(' ')}`.toLowerCase();
+                            const repoShort = (inspectedRepo.repo.split('/').pop() || '').toLowerCase();
+                            const words = new Set(hay.split(/[^a-z0-9.-]+/).filter(Boolean));
+                            const hasWord = (w: string) => words.has(w) || hay.includes(' ' + w + ' ');
+                            const domainHints: Array<[string[], string[]]> = [
+                              [['ui-ux', 'frontend', 'tailwind', 'css', 'design-system', 'art-direction', 'shadcn'], ['impeccable', 'ui-ux']],
+                              [['ffmpeg', 'video-editing', 'motion-graphics', 'remotion', 'reels'], ['ffmpeg', 'goharyai']],
+                              [['coauthoring', 'prd', 'technical-writing', 'documentation'], ['doc-coauthoring']],
+                              [['gatekeeper', 'skill-audit', 'verification-before-completion'], ['verification', 'gatekeeper', 'user-lens-critic']],
+                              [['memory-curator', 'shared-brain', 'experience.md'], ['memory-curator']],
+                            ];
+                            const hits = installedSkills.filter((sk) => {
+                              const skName = String(sk.name || sk.id || '').toLowerCase();
+                              if (!skName) return false;
+                              if (repoShort.length >= 4 && (skName === repoShort || skName.includes(repoShort) || repoShort.includes(skName))) return true;
+                              for (const [repoKeys, skKeys] of domainHints) {
+                                const repoHit = repoKeys.some((k) => hasWord(k));
+                                const skHit = skKeys.some((k) => skName.includes(k));
+                                if (repoHit && skHit) return true;
+                              }
+                              return false;
+                            });
+                            if (hits.length > 0) {
+                              const names = hits.map((h) => h.name || h.id).slice(0, 3).join('، ');
+                              return (
+                                <div className="badge warn" style={{ whiteSpace: 'normal', lineHeight: 1.45, padding: '6px 9px' }}>
+                                  {isAr
+                                    ? `⚠️ تداخل محتمل مع: ${names} — راجع «مطلع القطط الفطسانة» قبل التثبيت`
+                                    : `⚠️ Possible overlap with: ${names} — review before installing`}
+                                </div>
+                              );
+                            }
+                            return (
+                              <div
+                                className="badge"
+                                style={{
+                                  color: '#4ade80',
+                                  borderColor: 'rgba(34, 197, 94, 0.32)',
+                                  background: 'rgba(34, 197, 94, 0.1)',
+                                  whiteSpace: 'normal',
+                                  lineHeight: 1.45,
+                                  padding: '6px 9px',
+                                }}
+                              >
+                                {isAr ? '✅ لا يوجد تعارض واضح مع مهاراتك المثبتة' : '✅ No obvious conflict with installed skills'}
+                              </div>
+                            );
+                          })()}
+                          {inspectedRepo.skillPreview && (
+                            <pre
+                              dir="auto"
+                              style={{
+                                margin: 0,
+                                padding: 10,
+                                borderRadius: 8,
+                                background: 'var(--bg-2, rgba(0,0,0,0.28))',
+                                maxHeight: 200,
+                                overflow: 'auto',
+                                whiteSpace: 'pre-wrap',
+                                fontSize: 11.5,
+                              }}
+                            >
+                              {inspectedRepo.skillPreview}
+                            </pre>
+                          )}
+                          <ul className="small ltr" style={{ margin: 0, paddingInlineStart: 18, maxHeight: 160, overflow: 'auto', textAlign: 'left' }}>
+                            {inspectedRepo.files.slice(0, 30).map((f) => (
+                              <li key={f.path}>
+                                {f.path} {typeof f.size === 'number' ? `(${f.size} B)` : ''}
+                              </li>
+                            ))}
+                          </ul>
+                          <div className="row" style={{ gap: 8 }}>
+                            <button
+                              type="button"
+                              className="btn primary sm"
+                              style={{ flex: 1, justifyContent: 'center' }}
+                              disabled={installingRepo === inspectedRepo.repo}
+                              onClick={() => handleInstallSkill(inspectedRepo.repo)}
+                            >
+                              <Download size={13} />
+                              <span>{isAr ? 'تثبيت في مكتبتك' : 'Install to library'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="btn ghost sm"
+                              onClick={() => window.api?.openExternal?.(`https://github.com/${inspectedRepo.repo}`)}
+                            >
+                              <span>GitHub</span>
+                              <ExternalLink size={12} />
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <div style={{ display: 'grid', gap: 6, textAlign: 'center', padding: '18px 8px' }}>
+                          <strong style={{ fontSize: 13.5 }}>{isAr ? 'معاينة الريبو الفورية' : 'Instant Repo Inspector'}</strong>
+                          <span className="small muted">
+                            {isAr
+                              ? 'اضغط على أي كارت ريبو أو زر «فحص» لعرض ملفاته ومعاينة SKILL.md هنا مباشرة قبل التثبيت.'
+                              : 'Click any repo card or Inspect to preview its files and SKILL.md here before installing.'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </>
               );
             }
@@ -1105,92 +1374,28 @@ const SkillsPage: React.FC = () => {
       )}
 
       {activeTab === 'tools' && (
-        <div style={{ display: 'grid', gap: 18 }}>
+        <div style={{ display: 'grid', gap: 16 }}>
           <div className="page-head">
             <div>
               <h1>{isAr ? 'الأدوات' : 'Tools'}</h1>
               <p className="subtitle">
                 {isAr
-                  ? 'الإضافات المدمجة التي يستخدمها الوكلاء أثناء العمل. عطّل ما لا تريده. ما يكتب على جهازك يطلب إذنك أولاً.'
-                  : 'Built-in tools agents use during runs. Disable what you do not need. File writes require approval first.'}
+                  ? 'الإضافات المدمجة التي يستخدمها الوكلاء أثناء العمل. عطّل ما لا تريده، ويمكن تعديل مسارات المجلدات من الإعدادات.'
+                  : 'Built-in tools agents use during runs. Disable what you do not need; folder paths live in Settings.'}
               </p>
             </div>
           </div>
 
-          {/* Workspace section */}
           <div style={{ display: 'grid', gap: 10 }}>
             <div className="section-title">
-              <span>{isAr ? 'مساحة العمل' : 'Workspace'}</span>
+              <span>{isAr ? 'الأمان والملفات' : 'Security & Files'}</span>
               <span className="line" />
             </div>
-            <div className="card pad-lg" style={{ display: 'grid', gap: 14 }}>
-              <div className="row between wrap" style={{ gap: 12 }}>
-                <div>
-                  <strong className="ltr">{settings?.defaultWorkspace || (isAr ? 'مجلد مساحة العمل الافتراضي' : 'Default workspace folder')}</strong>
-                  <div className="small muted">
-                    {isAr ? 'المجلد الوحيد الذي يستطيع الوكلاء القراءة منه والكتابة فيه.' : 'Only folder agents can read and write inside.'}
-                  </div>
-                </div>
-                <div className="row" style={{ gap: 8 }}>
-                  <button
-                    type="button"
-                    className="btn ghost sm"
-                    onClick={() => window.api?.openWorkspace?.(activeCompany?.id || '')}
-                  >
-                    <FolderOpen size={14} />
-                    <span>{isAr ? 'افتح المجلد' : 'Open folder'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn ghost sm"
-                    onClick={async () => {
-                      const res = await window.api?.chooseWorkspace?.();
-                      if (res?.ok && res?.value) {
-                        updateSettings({ defaultWorkspace: String(res.value) });
-                      }
-                    }}
-                  >
-                    <span>{isAr ? 'تغيير' : 'Change'}</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="row between wrap" style={{ borderTop: '1px solid var(--border)', paddingTop: 12, gap: 10 }}>
-              <div style={{ minWidth: 0 }}>
-                <strong>{isAr ? 'مجلد مصدر المهارات' : 'Skills Source Folder'}</strong>
-                <div className="small muted ltr" style={{ overflowWrap: 'anywhere' }}>
-                  {(settings as any)?.skillsDir || (isAr ? 'مجلد المهارات المدمج الافتراضي' : 'Default bundled skills folder')}
-                </div>
-              </div>
-              <div className="row wrap" style={{ gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn ghost sm"
-                  onClick={handleChooseSkillsDir}
-                >
-                  <FolderOpen size={14} />
-                  <span>{isAr ? 'اختيار مجلد' : 'Choose folder'}</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn ghost sm"
-                  onClick={async () => {
-                    const res = await window.api?.resetSkillsDir?.();
-                    if (res?.ok) {
-                      updateSettings({ skillsDir: String(res.value || '') });
-                      await handleRefreshSkills();
-                    }
-                  }}
-                >
-                  <span>{isAr ? 'استعادة الافتراضي' : 'Reset'}</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="row between" style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+            <div className="v2-tools-grid">
+              <div className="card pad-lg row between" style={{ gap: 14, alignItems: 'flex-start' }}>
                 <div>
                   <strong>{isAr ? 'الموافقة التلقائية على كتابة الملفات' : 'Auto-approve file writes'}</strong>
-                  <div className="small muted">
+                  <div className="small muted" style={{ marginTop: 4 }}>
                     {isAr ? 'عند التفعيل يكتب الوكلاء داخل مساحة العمل دون سؤالك في كل مرة.' : 'When enabled, agents write inside workspace without asking.'}
                   </div>
                 </div>
@@ -1207,6 +1412,7 @@ const SkillsPage: React.FC = () => {
                     cursor: 'pointer',
                     background: settings?.autoApproveWrites ? 'var(--primary)' : 'var(--surface-2)',
                     position: 'relative',
+                    flexShrink: 0,
                   }}
                 >
                   <span
@@ -1225,10 +1431,10 @@ const SkillsPage: React.FC = () => {
                 </button>
               </div>
 
-            <div className="row between" style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+              <div className="card pad-lg row between" style={{ gap: 14, alignItems: 'flex-start' }}>
                 <div>
                   <strong>{isAr ? 'تشغيل المهارات الموثوقة تلقائياً (SHA-256)' : 'Auto-run SHA-256 verified skills'}</strong>
-                  <div className="small muted">
+                  <div className="small muted" style={{ marginTop: 4 }}>
                     {isAr ? 'تشغيل سكربتات المهارات المدمجة الموقّعة مباشرة دون طلب تأكيد متكرر.' : 'Run scripts of manifest-verified built-in skills without repeated prompts.'}
                   </div>
                 </div>
@@ -1245,6 +1451,7 @@ const SkillsPage: React.FC = () => {
                     cursor: 'pointer',
                     background: settings?.autoApproveTrustedSkills ? 'var(--primary)' : 'var(--surface-2)',
                     position: 'relative',
+                    flexShrink: 0,
                   }}
                 >
                   <span
@@ -1265,30 +1472,29 @@ const SkillsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Web & Media sections */}
           {TOOL_SECTIONS.map((sec) => (
             <div key={sec.groupEn} style={{ display: 'grid', gap: 10 }}>
               <div className="section-title">
                 <span>{isAr ? sec.groupAr : sec.groupEn}</span>
                 <span className="line" />
               </div>
-              <div className="card pad-lg" style={{ display: 'grid', gap: 14 }}>
+              <div className="v2-tools-grid">
                 {sec.items.map((item) => {
                   const enabled = !disabledTools[item.id];
                   return (
                     <div
                       key={item.id}
-                      className="row between"
-                      style={{ borderBottom: '1px solid var(--border)', paddingBottom: 12 }}
+                      className="card pad-lg row between"
+                      style={{ gap: 14, alignItems: 'flex-start' }}
                     >
                       <div>
-                        <div className="row" style={{ gap: 8 }}>
+                        <div className="row wrap" style={{ gap: 8 }}>
                           <strong>{isAr ? item.nameAr : item.nameEn}</strong>
                           {(item as any).requiresApproval && (
                             <span className="badge">{isAr ? 'يطلب الإذن' : 'Asks permission'}</span>
                           )}
                         </div>
-                        <div className="small muted">{isAr ? item.descAr : item.descEn}</div>
+                        <div className="small muted" style={{ marginTop: 4 }}>{isAr ? item.descAr : item.descEn}</div>
                       </div>
                       <button
                         type="button"

@@ -3378,3 +3378,278 @@ a {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.45);
 }
+
+
+/* ==========================================================================
+   SweeT Office V2 — Max-Density Zero-Dead-Space Design System
+   Unified Segmented Tabs, Full-Width Split Panes, Live Inspectors & LTR Paths
+   ========================================================================== */
+
+/* Unified Segmented Pill Tabs across all pages */
+.tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--bg, #0b0e14);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 3px;
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.tabs .tab,
+.tabs button {
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: none !important;
+  color: var(--text-2);
+  padding: 6px 13px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  white-space: nowrap;
+}
+.tabs .tab:hover,
+.tabs button:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+.tabs .tab.active,
+.tabs button.active,
+.tabs button[aria-pressed="true"] {
+  background: var(--surface-2, rgba(255, 255, 255, 0.08));
+  color: var(--text);
+  font-weight: 650;
+  border-color: var(--border-strong, rgba(255, 255, 255, 0.14));
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+/* Full-width page utilization on wide 1080p/1440p monitors */
+.page-inner:not(.page-inner--full) {
+  max-width: 1640px !important;
+}
+.page-inner.page-inner--full {
+  max-width: 100% !important;
+}
+
+/* Split-Pane Layouts */
+.v2-split-models {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(300px, 0.92fr);
+  gap: 16px;
+  align-items: start;
+}
+.v2-split-inspector {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 14px;
+  align-items: start;
+}
+.v2-split-runs {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.v2-split-settings {
+  display: grid;
+  grid-template-columns: 215px minmax(0, 820px);
+  gap: 16px;
+  align-items: start;
+}
+.v2-settings-nav {
+  display: flex !important;
+  flex-direction: column;
+  align-items: stretch !important;
+  width: 100% !important;
+  padding: 6px !important;
+  gap: 4px !important;
+  position: sticky;
+  top: 12px;
+}
+.v2-settings-nav .tab {
+  text-align: start;
+  padding: 8px 12px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.v2-settings-bento {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.v2-settings-full {
+  grid-column: 1 / -1;
+}
+
+/* Sticky Side Inspector Panel */
+.v2-inspector-card {
+  position: sticky;
+  top: 12px;
+  display: grid;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--radius-lg, 12px);
+  padding: 14px;
+}
+
+/* Stats KPI Row */
+.v2-stats-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.v2-stat-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 10px);
+  padding: 10px 13px;
+  display: grid;
+  gap: 2px;
+}
+.v2-stat-card .k {
+  font-size: 11px;
+  color: var(--text-2);
+}
+.v2-stat-card .v {
+  font-size: 18px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact 1-Line Environment Strip (SkillsPage) */
+.v2-env-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 13px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 10px);
+}
+
+/* Wide LTR Path Inputs (SettingsPage) */
+.v2-path-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 360px;
+  min-width: 0;
+}
+.v2-path-input {
+  flex: 1 1 300px !important;
+  min-width: 260px !important;
+  width: 100% !important;
+  direction: ltr !important;
+  text-align: left !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px !important;
+}
+
+/* Compact Agent Card Selection State */
+.agent-card.v2-selected,
+.repo-card.v2-selected {
+  border-color: var(--accent, var(--primary)) !important;
+  background: rgba(94, 106, 210, 0.08) !important;
+}
+
+/* Live Dock 2px Progress Accent */
+.live-dock-bar {
+  position: relative;
+}
+.v2-dock-progress {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  height: 2px;
+  width: 100%;
+  background: linear-gradient(90deg, var(--accent, #6366f1), var(--ok, #22c55e));
+  border-radius: 2px;
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+/* Quick-Launch Cards in Office & Runs */
+.v2-launch-card {
+  width: 100%;
+  text-align: start;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 11px;
+  color: var(--text);
+  cursor: pointer;
+  display: grid;
+  gap: 2px;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.v2-launch-card:hover {
+  border-color: var(--border-strong, rgba(255, 255, 255, 0.2));
+  background: var(--surface-2, rgba(255, 255, 255, 0.05));
+}
+
+@media (max-width: 1080px) {
+  .v2-split-models,
+  .v2-split-inspector,
+  .v2-split-runs {
+    grid-template-columns: 1fr;
+  }
+  .v2-inspector-card {
+    position: static;
+  }
+}
+@media (max-width: 900px) {
+  .v2-split-settings {
+    grid-template-columns: 1fr;
+  }
+  .v2-settings-nav {
+    flex-direction: row !important;
+    position: static;
+  }
+  .v2-settings-nav .tab {
+    width: auto;
+  }
+  .v2-stats-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.agent-card { overflow: hidden; min-width: 0; }
+
+/* Linear-style unified control alignment in Settings & Studio Chat Dock */
+.v2-settings-panel .setting-row .select,
+.v2-settings-panel .setting-row .input.num {
+  width: 240px;
+}
+.v2-chat-dock {
+  background: var(--dock, #11151c) !important;
+  border: 0 !important;
+  border-inline-start: 1px solid var(--border-strong, var(--border)) !important;
+  border-radius: 0 !important;
+}
+
+/* Skills Explorer 2-col Repo Grid & Tools 2-col Cards */
+.v2-repo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+.v2-tools-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+@media (max-width: 960px) {
+  .v2-repo-grid, .v2-tools-grid { grid-template-columns: 1fr; }
+}

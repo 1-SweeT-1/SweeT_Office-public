@@ -5,9 +5,7 @@ import {
   Users,
   Database,
   Wrench,
-  Globe,
   Settings,
-  Brain,
 } from 'lucide-react';
 import { useAppStore } from '../store/appStore';
 import { useRunStore } from '../store/runStore';
@@ -65,25 +63,6 @@ const Sidebar: React.FC = () => {
         })}
 
         <div className="sidebar-foot" style={{ display: 'grid', gap: 6 }}>
-          <button
-            type="button"
-            className="btn ghost sm"
-            onClick={() => setActivePage('office')}
-            style={{ justifyContent: 'flex-start', gap: 8 }}
-          >
-            <Brain size={14} />
-            <span>{lang === 'ar' ? 'المكتب 3D' : '3D Office'}</span>
-          </button>
-          <button
-            type="button"
-            className={`btn ghost sm ${activePage === 'browser' ? 'active' : ''}`}
-            onClick={() => setActivePage('browser')}
-            style={{ justifyContent: 'flex-start', gap: 8, opacity: 0.85 }}
-            title={labels.browser[lang]}
-          >
-            <Globe size={14} />
-            <span>{labels.browser[lang]}</span>
-          </button>
           <div className="conn">
             <span
               className="dot"

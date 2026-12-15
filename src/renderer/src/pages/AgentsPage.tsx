@@ -43,10 +43,53 @@ const AgentsPage: React.FC = () => {
   const [subTab, setSubTab] = useState<'agents' | 'departments' | 'companies'>('agents');
   const [agentQuery, setAgentQuery] = useState('');
   const [deptFilter, setDeptFilter] = useState<string>('all');
+  const [inspectedAgentId, setInspectedAgentId] = useState<string | null>(null);
+  const shortModelName = (m?: string) => {
+    if (!m) return 'auto';
+    const base = m.includes('/') ? m.split('/').pop() || m : m;
+    return base.replace(/-Instruct-GGUF$/i, '').replace(/-GGUF$/i, '');
+  };
   const [showAddAgent, setShowAddAgent] = useState(false);
   const [showFounderModal, setShowFounderModal] = useState(false);
   const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
-  const [formData, setFormData] = useState<Partial<Agent> & CompanyForm & { color?: string; departmentId?: string; appearance?: AgentAppearance }>({});
+  const [formData, setFormData] = useState<Partial<Agent> & CompanyForm & { color?: string; departmentId?: string; appearance?: AgentAppearance; systemPrompt?: string; description?: string; skills?: string[]; tools?: string[]; temperature?: number }>({});
+  const [agentModalTab, setAgentModalTab] = useState<'identity' | 'prompt' | 'skills' | 'avatar'>('identity');
+  const [availableSkills, setAvailableSkills] = useState<Array<{ id: string; name: string; description: string; path?: string }>>([]);
+  const [skillsRefreshing, setSkillsRefreshing] = useState(false);
+
+  const AVAILABLE_TOOLS: Array<{ id: string; ar: string; en: string }> = [
+    { id: 'read_skill', ar: 'قراءة ملفات المهارات (SKILL.md)', en: 'Read SKILL.md files' },
+    { id: 'list_files', ar: 'استعراض ملفات المشروع', en: 'List workspace files' },
+    { id: 'read_file', ar: 'قراءة محتوى الملفات', en: 'Read file content' },
+    { id: 'write_file', ar: 'إنشاء وتعديل الملفات', en: 'Write & edit files' },
+    { id: 'web_search', ar: 'البحث على الويب', en: 'Web search' },
+    { id: 'read_url', ar: 'قراءة الروابط و GitHub', en: 'Read web URLs & GitHub' },
+    { id: 'run_command', ar: 'تشغيل أوامر الطرفية', en: 'Run terminal commands' },
+    { id: 'run_skill_script', ar: 'تشغيل سكريبتات المهارات', en: 'Run skill scripts' },
+    { id: 'view_image', ar: 'فحص الصور بصرياً', en: 'Inspect images visually' },
+    { id: 'youtube_transcript', ar: 'قراءة نصوص يوتيوب', en: 'YouTube transcripts' },
+    { id: 'pexels', ar: 'البحث عن صور وفيديو Pexels', en: 'Pexels media search' },
+    { id: 'search_files', ar: 'البحث داخل الملفات', en: 'Search inside files' },
+  ];
+
+  const loadAvailableSkills = async () => {
+    setSkillsRefreshing(true);
+    try {
+      const res = await (window as any)?.api?.refreshSkills?.();
+      const raw = Array.isArray(res?.value) ? res.value : Array.isArray(res?.value?.skills) ? res.value.skills : [];
+      const mapped = raw.map((item: any) => ({
+        id: String(item?.id || item?.name || ''),
+        name: String(item?.name || item?.id || ''),
+        description: String(item?.description || ''),
+        path: typeof item?.path === 'string' ? item.path : (typeof item?.skillPath === 'string' ? item.skillPath : undefined),
+      })).filter((x: any) => x.id);
+      setAvailableSkills(mapped);
+    } catch {
+      // ignore
+    } finally {
+      setSkillsRefreshing(false);
+    }
+  };
   const [benchLoading, setBenchLoading] = useState<Record<string, boolean>>({});
   const [benchResults, setBenchResults] = useState<Record<string, string>>({});
 
@@ -140,6 +183,8 @@ const AgentsPage: React.FC = () => {
       appearance: { shirtColor: AGENT_COLORS[0], hairColor: '#18181b', skinTone: '#e5b88f', hairStyle: 'short', accessory: 'none' },
     });
     setSelectedRole('assistant');
+    setAgentModalTab('identity');
+    void loadAvailableSkills();
     setShowAddAgent(true);
   };
 
@@ -149,10 +194,17 @@ const AgentsPage: React.FC = () => {
     setFormData({
       ...agent,
       name: localize(anyAgent.name, agent.id),
+      description: localize(anyAgent.description || anyAgent.title, ''),
+      systemPrompt: localize(anyAgent.systemPrompt, ''),
+      skills: Array.isArray(anyAgent.skills) ? [...anyAgent.skills] : [],
+      tools: Array.isArray(anyAgent.tools) ? [...anyAgent.tools] : [],
+      temperature: typeof anyAgent.temperature === 'number' ? anyAgent.temperature : 0.7,
       color: anyAgent.color || AGENT_COLORS[0],
       appearance: agent.appearance || anyAgent.appearance,
     });
     setSelectedRole(agent.roleId || anyAgent.role || 'assistant');
+    setAgentModalTab('identity');
+    void loadAvailableSkills();
     setShowAddAgent(true);
   };
 
@@ -199,6 +251,11 @@ const AgentsPage: React.FC = () => {
       roleId: selectedRole,
       providerId: formData.providerId || 'openai',
       model: formData.model || 'gpt-4o',
+      ...(typeof formData.description === 'string' && formData.description.trim() ? { description: formData.description.trim(), title: formData.description.trim() } : {}),
+      ...(typeof formData.systemPrompt === 'string' ? { systemPrompt: formData.systemPrompt } : {}),
+      ...(Array.isArray(formData.skills) ? { skills: formData.skills } : {}),
+      ...(Array.isArray(formData.tools) ? { tools: formData.tools } : {}),
+      temperature: typeof formData.temperature === 'number' ? formData.temperature : 0.7,
       createdAt: editingAgent?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       ...(chosenColor ? { color: chosenColor } : {}),
@@ -757,250 +814,469 @@ const AgentsPage: React.FC = () => {
           <h3>{t('empty_agents')}</h3>
           <p className="muted">{t('empty_agents_sub')}</p>
         </div>
-      ) : (
-        <div className="grid cols">
-          {agents
-            .filter((agent) => {
-              const anyA = agent as any;
-              if (deptFilter !== 'all' && anyA.departmentId !== deptFilter) return false;
-              const q = agentQuery.trim().toLowerCase();
-              if (!q) return true;
-              const name = localize(anyA.name, agent.id).toLowerCase();
-              const title = localize(anyA.title, '').toLowerCase();
-              return name.includes(q) || title.includes(q) || agent.id.toLowerCase().includes(q);
-            })
-            .map((agent, idx) => {
-            const anyAgent = agent as any;
-            const displayName = localize(anyAgent.name, agent.id);
-            const displayTitle = localize(anyAgent.title, getRoleName(agent.roleId || anyAgent.role));
-            const displayDesc = localize(anyAgent.systemPrompt, '') || displayTitle;
-            const toolsCount = Array.isArray(anyAgent.tools) ? anyAgent.tools.length : 0;
+      ) : (() => {
+        const visibleAgents = agents.filter((agent) => {
+          const anyA = agent as any;
+          if (deptFilter !== 'all' && anyA.departmentId !== deptFilter) return false;
+          const q = agentQuery.trim().toLowerCase();
+          if (!q) return true;
+          const name = localize(anyA.name, agent.id).toLowerCase();
+          const title = localize(anyA.title, '').toLowerCase();
+          return name.includes(q) || title.includes(q) || agent.id.toLowerCase().includes(q);
+        });
+        const inspectedAgent = visibleAgents.find((a) => a.id === inspectedAgentId) || visibleAgents[0] || null;
+        const inspectedIdx = inspectedAgent ? visibleAgents.findIndex((a) => a.id === inspectedAgent.id) : 0;
+        const inspAny = inspectedAgent as any;
+        return (
+        <div className="v2-split-inspector">
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 11 }}>
+            {visibleAgents.map((agent, idx) => {
+              const anyAgent = agent as any;
+              const displayName = localize(anyAgent.name, agent.id);
+              const displayTitle = localize(anyAgent.title, getRoleName(agent.roleId || anyAgent.role));
+              const toolsCount = Array.isArray(anyAgent.tools) ? anyAgent.tools.length : 0;
+              const isSelected = inspectedAgent?.id === agent.id;
 
-            return (
-              <div key={agent.id} className="agent-card">
-                <div className="top">
-                  <span
-                    className="avatar"
-                    style={{ background: getAgentColor(agent, idx) }}
-                  >
-                    {getAgentInitials(displayName)}
-                  </span>
-                  <div className="grow">
-                    <h3>{displayName}</h3>
-                    <div className="muted small">{displayTitle}</div>
+              return (
+                <div
+                  key={agent.id}
+                  className={`agent-card ${isSelected ? 'v2-selected' : ''}`}
+                  style={{ cursor: 'pointer', padding: '12px 13px', gap: 9 }}
+                  onClick={() => setInspectedAgentId(agent.id)}
+                >
+                  <div className="top" style={{ alignItems: 'center' }}>
+                    <span
+                      className="avatar"
+                      style={{ background: getAgentColor(agent, idx) }}
+                    >
+                      {getAgentInitials(displayName)}
+                    </span>
+                    <div className="grow" style={{ minWidth: 0 }}>
+                      <h3 style={{ margin: 0, fontSize: 13.5 }}>{displayName}</h3>
+                      <div className="muted small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {displayTitle}
+                      </div>
+                    </div>
                   </div>
-                  <div className="row" style={{ gap: '4px' }}>
-                    <button
-                      type="button"
-                      className="btn icon sm ghost"
-                      onClick={() => {
-                        try {
-                          localStorage.setItem('sweet.selectedAgentId', agent.id);
-                        } catch {}
-                        setActivePage('office');
-                      }}
-                      title={lang === 'ar' ? 'دردشة الآن' : 'Chat now'}
-                    >
-                      <MessageSquare size={14} />
-                    </button>
-                    <button
-                      className="btn icon sm ghost"
-                      onClick={() => handleEditAgent(agent)}
-                      title={t('edit_agent')}
-                    >
-                      <Edit size={14} />
-                    </button>
-                    <button
-                      className="btn icon sm ghost"
-                      onClick={() => handleBenchAgent(agent.id)}
-                      title={t('bench')}
-                      disabled={benchLoading[agent.id]}
-                    >
-                      <Award size={14} />
-                    </button>
-                    <button
-                      className="btn icon sm danger"
-                      onClick={() => handleDeleteAgent(agent.id)}
-                      title="Delete"
-                    >
-                      <Trash2 size={14} />
-                    </button>
+
+                  <div className="row wrap between" style={{ gap: '6px' }}>
+                    <span className="model-chip" title={agent.model || 'auto'}>
+                      <span className="badge info">{agent.providerId || 'default'}</span>
+                      <code className="ltr">{shortModelName(agent.model)}</code>
+                    </span>
+                    <div className="row" style={{ gap: '5px' }}>
+                      {toolsCount > 0 && (
+                        <span className="badge">{toolsCount} {lang === 'ar' ? 'أداة' : 'tools'}</span>
+                      )}
+                      <button
+                        type="button"
+                        className="btn ghost sm"
+                        style={{ padding: '3px 8px', fontSize: 11 }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          try { localStorage.setItem('sweet.selectedAgentId', agent.id); } catch {}
+                          setActivePage('office');
+                        }}
+                        title={lang === 'ar' ? 'دردشة الآن' : 'Chat now'}
+                      >
+                        <MessageSquare size={12} />
+                        <span>{lang === 'ar' ? 'محادثة' : 'Chat'}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
+              );
+            })}
+          </div>
 
-                <p className="desc">{displayDesc}</p>
-
-                <div className="row wrap between" style={{ gap: '8px' }}>
-                  <span className="model-chip">
-                    <span className="badge info">{agent.providerId || 'default'}</span>
-                    <code className="ltr">{agent.model || 'auto'}</code>
-                  </span>
-                  <div className="row" style={{ gap: '6px' }}>
-                    {toolsCount > 0 && (
-                      <span className="badge">{toolsCount} {lang === 'ar' ? 'أدوات' : 'tools'}</span>
-                    )}
-                    {benchResults[agent.id] && (
-                      <span className="badge ok">{benchResults[agent.id]}</span>
-                    )}
-                  </div>
+          {inspectedAgent && (
+            <aside className="v2-inspector-card" aria-label={lang === 'ar' ? 'تفاصيل الوكيل' : 'Agent Inspector'}>
+              <div className="row" style={{ gap: 10 }}>
+                <span className="avatar" style={{ background: getAgentColor(inspectedAgent, inspectedIdx), width: 38, height: 38 }}>
+                  {getAgentInitials(localize(inspAny.name, inspectedAgent.id))}
+                </span>
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <strong style={{ fontSize: 14.5, display: 'block' }}>{localize(inspAny.name, inspectedAgent.id)}</strong>
+                  <span className="muted small">{localize(inspAny.title, getRoleName(inspectedAgent.roleId || inspAny.role))}</span>
                 </div>
               </div>
-            );
-          })}
+
+              <div className="card" style={{ padding: '9px 11px', display: 'grid', gap: 5 }}>
+                <span className="small muted">{lang === 'ar' ? 'النموذج والمزوّد' : 'Model & Provider'}</span>
+                <div className="row between">
+                  <code className="ltr small" style={{ overflowWrap: 'anywhere' }}>{inspectedAgent.model || 'auto'}</code>
+                  <span className="badge info">{inspectedAgent.providerId || 'default'}</span>
+                </div>
+              </div>
+
+              <div className="card" style={{ padding: '9px 11px', display: 'grid', gap: 5 }}>
+                <div className="row between">
+                  <span className="small muted">{lang === 'ar' ? 'التعليمات (System Prompt)' : 'System Prompt'}</span>
+                  <span className="badge">{Array.isArray(inspAny.tools) ? inspAny.tools.length : 0} {lang === 'ar' ? 'أداة' : 'tools'}</span>
+                </div>
+                <p className="small" dir="auto" style={{ margin: 0, maxHeight: 150, overflowY: 'auto', lineHeight: 1.55, color: 'var(--text-2)' }}>
+                  {localize(inspAny.systemPrompt, '') || localize(inspAny.title, '')}
+                </p>
+              </div>
+
+              {benchResults[inspectedAgent.id] && (
+                <div className="badge ok" style={{ justifySelf: 'start' }}>{benchResults[inspectedAgent.id]}</div>
+              )}
+
+              <div style={{ display: 'grid', gap: 7 }}>
+                <button
+                  type="button"
+                  className="btn primary sm"
+                  onClick={() => {
+                    try { localStorage.setItem('sweet.selectedAgentId', inspectedAgent.id); } catch {}
+                    setActivePage('office');
+                  }}
+                >
+                  <MessageSquare size={14} />
+                  <span>{lang === 'ar' ? 'ابدأ محادثة معه' : 'Start Chat'}</span>
+                </button>
+                <div className="row" style={{ gap: 6 }}>
+                  <button type="button" className="btn ghost sm grow" onClick={() => handleEditAgent(inspectedAgent)}>
+                    <Edit size={13} />
+                    <span>{t('edit_agent')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    onClick={() => handleBenchAgent(inspectedAgent.id)}
+                    disabled={benchLoading[inspectedAgent.id]}
+                    title={t('bench')}
+                  >
+                    <Award size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn danger sm"
+                    onClick={() => handleDeleteAgent(inspectedAgent.id)}
+                    title="Delete"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              </div>
+            </aside>
+          )}
         </div>
-      )}
+        );
+      })()}
       </>
       )}
 
-      {/* Add/Edit Agent Modal */}
+      {/* Add/Edit Agent Modal (Full Editor v2) */}
       {showAddAgent && (
         <div className="overlay" onClick={() => setShowAddAgent(false)}>
           <div className="modal" style={{ maxWidth: 920, width: '94vw' }} onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              <h2>{editingAgent ? t('edit_agent') : t('add_agent')}</h2>
+            <div className="modal-head" style={{ flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <h2>{editingAgent ? t('edit_agent') : t('add_agent')}</h2>
+                {formData.name && <span className="badge">{String(formData.name)}</span>}
+              </div>
               <button className="btn icon sm ghost" onClick={() => setShowAddAgent(false)}>
                 <X size={16} />
               </button>
             </div>
 
-            <div className="modal-body" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, alignItems: 'start' }}>
-              <div style={{ display: 'grid', gap: 12 }}>
-              <div className="field">
-                <label className="label">{t('agent_name')}</label>
-                <input
-                  type="text"
-                  className="input"
-                  value={(formData.name as string) || ''}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  placeholder={lang === 'ar' ? 'أدخل اسم الوكيل' : 'Enter agent name'}
-                />
-              </div>
+            <div style={{ display: 'flex', gap: 6, padding: '10px 20px', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', background: 'rgba(0,0,0,0.18)' }}>
+              {[
+                { id: 'identity', ar: 'الهوية والنموذج', en: 'Identity & Model' },
+                { id: 'prompt', ar: 'التعليمات وملفات SKILL.md', en: 'Prompt & SKILL.md' },
+                { id: 'skills', ar: `المهارات والأدوات (${(formData.skills || []).length} + ${(formData.tools || []).length})`, en: `Skills & Tools (${(formData.skills || []).length} + ${(formData.tools || []).length})` },
+                { id: 'avatar', ar: 'الشخصية (3 اتجاهات)', en: 'Character (3-Pose)' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`btn sm ${agentModalTab === tab.id ? 'primary' : 'ghost'}`}
+                  onClick={() => setAgentModalTab(tab.id as any)}
+                >
+                  {lang === 'ar' ? tab.ar : tab.en}
+                </button>
+              ))}
+            </div>
 
-              <div className="two">
-                <div className="field">
-                  <label className="label">{t('role')}</label>
-                  <select
-                    className="select"
-                    value={selectedRole}
-                    onChange={(e) => setSelectedRole(e.target.value)}
-                  >
-                    {roles.map(role => (
-                      <option key={role.id} value={role.id}>
-                        {lang === 'ar' ? role.name.ar : role.name.en}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label className="label">{t('provider')}</label>
-                  {(() => {
-                    const fallbackProviders = [
-                      { id: 'openai', name: 'OpenAI' },
-                      { id: 'anthropic', name: 'Anthropic' },
-                      { id: 'google', name: 'Google Gemini' },
-                      { id: 'ollama', name: 'Ollama' },
-                      { id: 'freellmapi', name: 'FreeLLMAPI' },
-                    ];
-                    const baseList = providers.length > 0 ? providers : fallbackProviders;
-                    const map = new Map<string, { id: string; name: string }>();
-                    for (const p of baseList) {
-                      if (p?.id) map.set(p.id, { id: p.id, name: p.name || p.id });
-                    }
-                    if (formData.providerId && !map.has(formData.providerId)) {
-                      map.set(formData.providerId, { id: formData.providerId, name: formData.providerId });
-                    }
-                    const providerList = Array.from(map.values());
-                    return (
-                      <select
-                        className="select"
-                        value={formData.providerId || providerList[0]?.id || 'openai'}
-                        onChange={(e) => {
-                          const nextId = e.target.value;
-                          const matched = providers.find((p) => p.id === nextId);
-                          const nextModel =
-                            matched?.defaultModel ||
-                            matched?.models?.[0] ||
-                            (nextId === 'freellmapi' ? 'auto' : formData.model || 'gpt-4o');
-                          setFormData({ ...formData, providerId: nextId, model: nextModel });
-                        }}
-                      >
-                        {providerList.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
+            <div className="modal-body" style={{ maxHeight: '66vh', overflowY: 'auto' }}>
+              {agentModalTab === 'identity' && (
+                <div style={{ display: 'grid', gap: 14 }}>
+                  <div className="two">
+                    <div className="field">
+                      <label className="label">{t('agent_name')}</label>
+                      <input
+                        type="text"
+                        className="input"
+                        value={(formData.name as string) || ''}
+                        onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                        placeholder={lang === 'ar' ? 'أدخل اسم الوكيل' : 'Enter agent name'}
+                      />
+                    </div>
+                    <div className="field">
+                      <label className="label">{t('role')}</label>
+                      <select className="select" value={selectedRole} onChange={(e) => setSelectedRole(e.target.value)}>
+                        {roles.map(role => (
+                          <option key={role.id} value={role.id}>{lang === 'ar' ? role.name.ar : role.name.en}</option>
                         ))}
                       </select>
-                    );
-                  })()}
-                </div>
-              </div>
+                    </div>
+                  </div>
 
-              <div className="field">
-                <label className="label">{t('model')}</label>
-                {(() => {
-                  const activeProvId = formData.providerId || providers[0]?.id || 'openai';
-                  const activeProv = providers.find((p) => p.id === activeProvId);
-                  const modelSet = new Set<string>();
-                  if (formData.model) modelSet.add(formData.model);
-                  if (activeProv?.defaultModel) modelSet.add(activeProv.defaultModel);
-                  if (activeProv?.fastModel) modelSet.add(activeProv.fastModel);
-                  for (const m of activeProv?.models || []) {
-                    if (m) modelSet.add(m);
-                  }
-                  if (modelSet.size === 0) {
-                    ['gpt-4o', 'gpt-4o-mini', 'claude-3-5-sonnet-20241022', 'gemini-2.5-flash', 'llama3.2', 'auto'].forEach((m) =>
-                      modelSet.add(m)
-                    );
-                  }
-                  const modelList = Array.from(modelSet);
-                  return (
-                    <select
-                      className="select"
-                      value={formData.model || modelList[0] || ''}
-                      onChange={(e) => setFormData({ ...formData, model: e.target.value })}
-                    >
-                      {modelList.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  );
-                })()}
-              </div>
-
-              <div className="field">
-                <label className="label">{t('color')}</label>
-                <div className="swatches">
-                  {AGENT_COLORS.map(c => (
-                    <button
-                      key={c}
-                      type="button"
-                      className="swatch"
-                      style={{ background: c }}
-                      aria-pressed={(formData.color || AGENT_COLORS[0]) === c}
-                      onClick={() => setFormData({ ...formData, color: c })}
+                  <div className="field">
+                    <label className="label">{lang === 'ar' ? 'الوصف المختصر (يظهر على كارت الوكيل)' : 'Short description'}</label>
+                    <input
+                      type="text"
+                      className="input"
+                      value={formData.description || ''}
+                      onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                      placeholder={lang === 'ar' ? 'مثال: ينقد العمل ويكشف الثغرات قبل التسليم' : 'Short role summary'}
                     />
-                  ))}
-                </div>
-              </div>
-              </div>
+                  </div>
 
-              <CharacterStudio
-                lang={lang}
-                providers={providers}
-                defaultProviderId={formData.providerId}
-                defaultModel={formData.model}
-                value={formData.appearance}
-                onApprove={(approvedAppearance) =>
-                  setFormData((prev) => ({
-                    ...prev,
-                    color: approvedAppearance.shirtColor || prev.color,
-                    appearance: approvedAppearance,
-                  }))
-                }
-              />
+                  <div className="two">
+                    <div className="field">
+                      <label className="label">{t('provider')}</label>
+                      {(() => {
+                        const fallbackProviders = [
+                          { id: 'openai', name: 'OpenAI' },
+                          { id: 'anthropic', name: 'Anthropic' },
+                          { id: 'google', name: 'Google Gemini' },
+                          { id: 'ollama', name: 'Ollama' },
+                          { id: 'freellmapi', name: 'FreeLLMAPI' },
+                        ];
+                        const baseList = providers.length > 0 ? providers : fallbackProviders;
+                        const map = new Map<string, { id: string; name: string }>();
+                        for (const p of baseList) { if (p?.id) map.set(p.id, { id: p.id, name: p.name || p.id }); }
+                        if (formData.providerId && !map.has(formData.providerId)) map.set(formData.providerId, { id: formData.providerId, name: formData.providerId });
+                        const providerList = Array.from(map.values());
+                        return (
+                          <select
+                            className="select"
+                            value={formData.providerId || providerList[0]?.id || 'openai'}
+                            onChange={(e) => {
+                              const nextId = e.target.value;
+                              const matched = providers.find((p) => p.id === nextId);
+                              const nextModel = matched?.defaultModel || matched?.models?.[0] || (nextId === 'freellmapi' ? 'auto' : formData.model || 'gpt-4o');
+                              setFormData({ ...formData, providerId: nextId, model: nextModel });
+                            }}
+                          >
+                            {providerList.map((p) => (<option key={p.id} value={p.id}>{p.name}</option>))}
+                          </select>
+                        );
+                      })()}
+                    </div>
+
+                    <div className="field">
+                      <label className="label">{t('model')}</label>
+                      {(() => {
+                        const activeProvId = formData.providerId || providers[0]?.id || 'openai';
+                        const activeProv = providers.find((p) => p.id === activeProvId);
+                        const modelSet = new Set<string>();
+                        if (formData.model) modelSet.add(formData.model);
+                        if (activeProv?.defaultModel) modelSet.add(activeProv.defaultModel);
+                        if (activeProv?.fastModel) modelSet.add(activeProv.fastModel);
+                        for (const m of activeProv?.models || []) { if (m) modelSet.add(m); }
+                        if (modelSet.size === 0) ['gpt-4o', 'gpt-4o-mini', 'claude-3-5-sonnet-20241022', 'gemini-2.5-flash', 'llama3.2', 'auto'].forEach((m) => modelSet.add(m));
+                        const modelList = Array.from(modelSet);
+                        return (
+                          <select className="select" value={formData.model || modelList[0] || ''} onChange={(e) => setFormData({ ...formData, model: e.target.value })}>
+                            {modelList.map((m) => (<option key={m} value={m}>{m}</option>))}
+                          </select>
+                        );
+                      })()}
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label className="label">{lang === 'ar' ? 'أسلوب التفكير والإبداع (Temperature)' : 'Thinking Style (Temperature)'}</label>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      {[
+                        { val: 0.3, ar: 'دقيق ومنضبط (0.3)', en: 'Precise (0.3)' },
+                        { val: 0.7, ar: 'متوازن — افتراضي (0.7)', en: 'Balanced (0.7)' },
+                        { val: 0.85, ar: 'مبدع وجريء (0.85)', en: 'Creative (0.85)' },
+                      ].map((preset) => {
+                        const cur = typeof formData.temperature === 'number' ? formData.temperature : 0.7;
+                        const isActive = Math.abs(cur - preset.val) < 0.06;
+                        return (
+                          <button
+                            key={preset.val}
+                            type="button"
+                            className={`btn sm ${isActive ? 'primary' : 'ghost'}`}
+                            onClick={() => setFormData({ ...formData, temperature: preset.val })}
+                          >
+                            {lang === 'ar' ? preset.ar : preset.en}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted, #94a3b8)', marginTop: 4, lineHeight: 1.5 }}>
+                      {lang === 'ar'
+                        ? 'دقيق (0.3): للكود وتدقيق الحقائق • متوازن (0.7): للشغل اليومي والنقد • مبدع (0.85): للأفكار والريلز. (فرامل منع التكرار 1.07 شغالة تلقائياً للموديل المحلي).'
+                        : 'Precise (0.3) for code/QA • Balanced (0.7) default • Creative (0.85) for ideas/Reels. Local anti-loop (1.07) runs automatically.'}
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label className="label">{t('color')}</label>
+                    <div className="swatches">
+                      {AGENT_COLORS.map(c => (
+                        <button
+                          key={c}
+                          type="button"
+                          className="swatch"
+                          style={{ background: c }}
+                          aria-pressed={(formData.color || AGENT_COLORS[0]) === c}
+                          onClick={() => setFormData({ ...formData, color: c })}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {agentModalTab === 'prompt' && (
+                <div style={{ display: 'grid', gap: 14 }}>
+                  <div className="field">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <label className="label" style={{ margin: 0 }}>{lang === 'ar' ? 'التعليمات الأساسية (System Prompt)' : 'System Prompt'}</label>
+                      <span className="badge">
+                        {(formData.systemPrompt || '').trim().split(/\s+/).filter(Boolean).length} {lang === 'ar' ? 'كلمة' : 'words'}
+                      </span>
+                    </div>
+                    <textarea
+                      className="input"
+                      dir="auto"
+                      rows={9}
+                      style={{ fontFamily: 'inherit', lineHeight: 1.6, resize: 'vertical' }}
+                      value={formData.systemPrompt || ''}
+                      onChange={(e) => setFormData({ ...formData, systemPrompt: e.target.value })}
+                      placeholder={lang === 'ar' ? 'اكتب تعليمات وشخصية الوكيل هنا...' : 'Write agent instructions here...'}
+                    />
+                  </div>
+
+                  <div style={{ padding: 12, borderRadius: 10, border: '1px solid var(--border)', background: 'rgba(0,0,0,0.18)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: 13 }}>{lang === 'ar' ? 'ملفات مهارات الوكيل (SKILL.md)' : 'Agent Skill Files (SKILL.md)'}</strong>
+                      <button type="button" className="btn sm ghost" onClick={() => void loadAvailableSkills()} disabled={skillsRefreshing}>
+                        {skillsRefreshing ? (lang === 'ar' ? 'جاري التحديث...' : 'Refreshing...') : (lang === 'ar' ? 'تحديث القائمة' : 'Refresh')}
+                      </button>
+                    </div>
+                    {(formData.skills || []).length === 0 ? (
+                      <div style={{ fontSize: 12, color: 'var(--text-muted, #94a3b8)' }}>
+                        {lang === 'ar' ? 'مفيش مهارات مربوطة بالوكيل ده حالياً — فعّل مهارات من تبويب «المهارات والأدوات».' : 'No skills attached yet — enable skills in the Skills & Tools tab.'}
+                      </div>
+                    ) : (
+                      <div style={{ display: 'grid', gap: 6, overflow: 'hidden' }}>
+                        {(formData.skills || []).map((sid) => {
+                          const meta = availableSkills.find((s) => s.id === sid || s.name === sid);
+                          return (
+                            <div key={sid} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)', overflow: 'hidden', width: '100%' }}>
+                              <div style={{ minWidth: 0, flex: 1, overflow: 'hidden' }}>
+                                <div style={{ fontSize: 13, fontWeight: 600 }}>{sid}/SKILL.md</div>
+                                {meta?.description && <div style={{ fontSize: 11.5, color: 'var(--text-muted, #94a3b8)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{meta.description}</div>}
+                              </div>
+                              <button
+                                type="button"
+                                className="btn sm ghost" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                                onClick={() => {
+                                  const target = meta?.path ? (meta.path.toLowerCase().endsWith('.md') ? meta.path : `${meta.path}\\SKILL.md`) : `skills\\${sid}\\SKILL.md`;
+                                  void (window as any)?.api?.openWorkspaceFile?.(target);
+                                }}
+                              >
+                                {lang === 'ar' ? 'فتح .md للتعديل' : 'Open .md'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {agentModalTab === 'skills' && (
+                <div style={{ display: 'grid', gap: 16 }}>
+                  {(formData.skills || []).length > 5 && (
+                    <div style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid rgba(245,158,11,0.45)', background: 'rgba(245,158,11,0.12)', color: '#fcd34d', fontSize: 12.5 }}>
+                      {lang === 'ar' ? 'تنبيه 8B: تفعيل أكتر من 5 مهارات على وكيل واحد ممكن يبطّأ الرد أو يزود التوكنز.' : '8B Warning: Enabling more than 5 skills on one agent may increase token overhead.'}
+                    </div>
+                  )}
+
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>{lang === 'ar' ? 'المهارات المثبتة' : 'Installed Skills'}</div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 8 }}>
+                      {(() => {
+                        const currentSkills = formData.skills || [];
+                        const idSet = new Set<string>([...availableSkills.map((s) => s.id), ...currentSkills]);
+                        return Array.from(idSet).map((sid) => {
+                          const meta = availableSkills.find((s) => s.id === sid);
+                          const enabled = currentSkills.includes(sid);
+                          return (
+                            <label key={sid} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '8px 10px', borderRadius: 8, border: enabled ? '1px solid var(--accent, #e5192b)' : '1px solid var(--border)', background: enabled ? 'rgba(229,25,43,0.08)' : 'transparent', cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={enabled}
+                                onChange={() => {
+                                  const next = enabled ? currentSkills.filter((x) => x !== sid) : [...currentSkills, sid];
+                                  setFormData({ ...formData, skills: next });
+                                }}
+                              />
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{sid}</div>
+                                {meta?.description && <div style={{ fontSize: 11, color: 'var(--text-muted, #94a3b8)' }}>{meta.description}</div>}
+                              </div>
+                            </label>
+                          );
+                        });
+                      })()}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>{lang === 'ar' ? 'الأدوات المسموحة للوكيل (Tools)' : 'Allowed Tools'}</div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 }}>
+                      {AVAILABLE_TOOLS.map((tool) => {
+                        const currentTools = formData.tools || [];
+                        const enabled = currentTools.includes(tool.id);
+                        return (
+                          <label key={tool.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '8px 10px', borderRadius: 8, border: enabled ? '1px solid var(--accent, #e5192b)' : '1px solid var(--border)', background: enabled ? 'rgba(229,25,43,0.08)' : 'transparent', cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={enabled}
+                              onChange={() => {
+                                const next = enabled ? currentTools.filter((x) => x !== tool.id) : [...currentTools, tool.id];
+                                setFormData({ ...formData, tools: next });
+                              }}
+                            />
+                            <div>
+                              <div style={{ fontSize: 12.5, fontWeight: 600 }}>{tool.id}</div>
+                              <div style={{ fontSize: 11, color: 'var(--text-muted, #94a3b8)' }}>{lang === 'ar' ? tool.ar : tool.en}</div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {agentModalTab === 'avatar' && (
+                <CharacterStudio
+                  lang={lang}
+                  providers={providers}
+                  defaultProviderId={formData.providerId}
+                  defaultModel={formData.model}
+                  value={formData.appearance}
+                  onApprove={(approvedAppearance) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      color: approvedAppearance.shirtColor || prev.color,
+                      appearance: approvedAppearance,
+                    }))
+                  }
+                />
+              )}
             </div>
 
             <div className="modal-foot">

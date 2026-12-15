@@ -111,6 +111,7 @@ describe('Batch 5.1 UI: Run controls, step retry, waiting state, and approval qu
 
     // Clear running state & select non-first agent (CEO)
     useRunStore.setState({ isRunning: false });
+    fireEvent.click(screen.getByTestId('agent-picker-btn'));
     fireEvent.click(screen.getByRole('button', { name: /CEO/i }));
     fireEvent.change(textarea, { target: { value: 'Hello CEO' } });
     fireEvent.click(screen.getByRole('button', { name: /start run/i }));

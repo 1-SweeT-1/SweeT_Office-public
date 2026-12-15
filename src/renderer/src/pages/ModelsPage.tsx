@@ -287,6 +287,7 @@ export default function ModelsPage() {
   const [toolKeySaved, setToolKeySaved] = useState<Record<string, boolean>>({});
   const [toolKeyTestResult, setToolKeyTestResult] = useState<Record<string, { ok: boolean; msg: string }>>({});
   const [showToolKeys, setShowToolKeys] = useState(false);
+  const [showAllProviders, setShowAllProviders] = useState(false);
 
   useEffect(() => {
     window.api?.getState?.().then((res: any) => {
@@ -446,9 +447,9 @@ export default function ModelsPage() {
   }, [uniqueProviders, registrySearch]);
 
   return (
-    <div style={{ maxWidth: 1120, marginInline: 'auto', display: 'grid', gap: '20px' }}>
-      {/* Sub-navigation (Keys / Model Registry / Usage) */}
-      <div style={{ display: 'flex', gap: 20, borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
+    <div style={{ width: '100%', display: 'grid', gap: '16px' }}>
+      {/* Unified Segmented Sub-navigation */}
+      <div className="tabs">
         {(
           [
             { id: 'vault', ar: 'المفاتيح', en: 'Vault' },
@@ -461,17 +462,8 @@ export default function ModelsPage() {
             <button
               key={tab.id}
               type="button"
+              className={`tab ${active ? 'active' : ''}`}
               onClick={() => setActiveTab(tab.id)}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                borderBottom: active ? '2px solid var(--primary)' : '2px solid transparent',
-                padding: '6px 4px',
-                fontWeight: active ? 700 : 500,
-                color: active ? 'var(--text)' : 'var(--text-2)',
-                cursor: 'pointer',
-                fontSize: 14,
-              }}
             >
               {isAr ? tab.ar : tab.en}
             </button>
@@ -492,6 +484,8 @@ export default function ModelsPage() {
             </div>
           </div>
 
+          <div className="v2-split-models">
+          <div style={{ display: 'grid', gap: 16, minWidth: 0 }}>
           {/* Model Policy Card */}
           <div className="card pad-lg policy-row">
             <div className="text">
@@ -527,7 +521,7 @@ export default function ModelsPage() {
               <span className="badge">{uniqueProviders.length}</span>
             </div>
 
-            <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(420px, 1fr))', gap: 14 }}>
+            <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 14 }}>
               {uniqueProviders.map(provider => {
                 const preset = PROVIDER_PRESETS.find(pr => pr.id === provider.id);
                 const acceptsKey = preset ? preset.requiresKey : true;
@@ -814,50 +808,70 @@ export default function ModelsPage() {
             </div>
           </div>
 
-          {/* Add Provider Presets ("أضف شركة") */}
-          <div style={{ display: 'grid', gap: 12 }}>
-            <div className="section-title">
-              <h2>{isAr ? 'أضف شركة' : 'Add Provider'}</h2>
-            </div>
-            <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 10 }}>
-              {PROVIDER_PRESETS.map(preset => {
-                const added = uniqueProviders.some(p => p.id === preset.id);
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className="preset"
-                    disabled={added}
-                    onClick={() => handleAddPreset(preset)}
-                    style={{ opacity: added ? 0.5 : 1, minWidth: 0 }}
-                  >
-                    <span
-                      style={{
-                        width: 7,
-                        height: 7,
-                        borderRadius: '50%',
-                        background: preset.color,
-                        flexShrink: 0,
-                      }}
-                    />
-                    <span style={{ flex: 1, textAlign: 'start', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {preset.name}
-                    </span>
-                    {preset.free && !added && (
-                      <span className="badge ok" style={{ fontSize: 10 }}>
-                        {isAr ? 'باقة مجانية' : 'Free tier'}
+          {/* Add Provider Presets ("أضف شركة") — Collapsible when a provider is already configured */}
+          <div className="card pad-lg" style={{ display: 'grid', gap: 12 }}>
+            <button
+              type="button"
+              className="row between"
+              onClick={() => setShowAllProviders((v) => !v)}
+              aria-expanded={showAllProviders || uniqueProviders.length === 0}
+              style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, width: '100%' }}
+            >
+              <div style={{ textAlign: 'start' }}>
+                <strong>{isAr ? 'أضف شركة أو مزوّد آخر' : 'Add Provider'}</strong>
+                <div className="small muted">
+                  {isAr
+                    ? `OpenAI · Anthropic · Gemini · DeepSeek · Ollama · LM Studio (+${Math.max(0, PROVIDER_PRESETS.length - 6)})`
+                    : `${PROVIDER_PRESETS.length} cloud and local providers available`}
+                </div>
+              </div>
+              <span className="badge">
+                {showAllProviders || uniqueProviders.length === 0
+                  ? (isAr ? 'إخفاء القائمة ▴' : 'Hide ▴')
+                  : (isAr ? `عرض الـ ${PROVIDER_PRESETS.length} مزوّد ▾` : `Show ${PROVIDER_PRESETS.length} providers ▾`)}
+              </span>
+            </button>
+            {(showAllProviders || uniqueProviders.length === 0) && (
+              <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 9 }}>
+                {PROVIDER_PRESETS.map(preset => {
+                  const added = uniqueProviders.some(p => p.id === preset.id);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="preset"
+                      disabled={added}
+                      onClick={() => handleAddPreset(preset)}
+                      style={{ opacity: added ? 0.5 : 1, minWidth: 0 }}
+                    >
+                      <span
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: '50%',
+                          background: preset.color,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span style={{ flex: 1, textAlign: 'start', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {preset.name}
                       </span>
-                    )}
-                    {preset.local && !preset.free && !added && (
-                      <span className="badge" style={{ fontSize: 10 }}>
-                        {isAr ? 'محلي' : 'Local'}
-                      </span>
-                    )}
-                    {added ? <CheckCircle2 size={15} /> : <Plus size={15} />}
-                  </button>
-                );
-              })}
-            </div>
+                      {preset.free && !added && (
+                        <span className="badge ok" style={{ fontSize: 10 }}>
+                          {isAr ? 'باقة مجانية' : 'Free tier'}
+                        </span>
+                      )}
+                      {preset.local && !preset.free && !added && (
+                        <span className="badge" style={{ fontSize: 10 }}>
+                          {isAr ? 'محلي' : 'Local'}
+                        </span>
+                      )}
+                      {added ? <CheckCircle2 size={15} /> : <Plus size={15} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Tool & Media Keys (Collapsible Optional Accordion) */}
@@ -928,6 +942,48 @@ export default function ModelsPage() {
                 ))}
               </div>
             )}
+          </div>
+          </div>
+
+          {/* Left Column: Live Engine Telemetry & Agent Distribution (Eliminates 60% dead margins) */}
+          <aside className="v2-inspector-card" aria-label={isAr ? 'مراقبة النماذج' : 'Model Telemetry'}>
+            <div className="row between">
+              <strong style={{ fontSize: 13.5 }}>{isAr ? '📡 حالة المزوّدين والوكلاء' : '📡 Live Engine Overview'}</strong>
+              <span className={uniqueProviders.length > 0 ? 'badge ok' : 'badge warn'}>
+                {uniqueProviders.length > 0 ? (isAr ? 'جاهز' : 'Active') : (isAr ? 'غير مهيّأ' : 'Setup')}
+              </span>
+            </div>
+
+            <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div className="v2-stat-card">
+                <span className="k">{isAr ? 'المزوّدون النشطون' : 'Providers'}</span>
+                <span className="v">{uniqueProviders.length}</span>
+              </div>
+              <div className="v2-stat-card">
+                <span className="k">{isAr ? 'النماذج المكتشفة' : 'Models'}</span>
+                <span className="v">{uniqueProviders.reduce((n, p) => n + (p.models?.length || (p.defaultModel ? 1 : 0)), 0)}</span>
+              </div>
+            </div>
+
+            <div className="card" style={{ padding: '10px 12px', display: 'grid', gap: 8 }}>
+              <div className="row between">
+                <span className="small muted">{isAr ? 'توزيع النماذج على الوكلاء' : 'Agent Model Distribution'}</span>
+                <span className="badge">{agents.length} {isAr ? 'وكلاء' : 'agents'}</span>
+              </div>
+              <div style={{ display: 'grid', gap: 6, maxHeight: 260, overflowY: 'auto' }}>
+                {agents.slice(0, 10).map((ag) => {
+                  const anyName = ag.name as any; const rawName = typeof anyName === 'string' ? anyName : (isAr ? anyName?.ar : anyName?.en) || ag.id;
+                  const shortM = (ag.model || 'auto').split('/').pop()?.replace(/-Instruct-GGUF$/i, '') || 'auto';
+                  return (
+                    <div key={ag.id} className="row between" style={{ fontSize: 11.5, paddingBottom: 5, borderBottom: '1px solid var(--border)' }}>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{rawName}</span>
+                      <code className="ltr badge" style={{ fontSize: 10.5 }}>{shortM}</code>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </aside>
           </div>
         </>
       )}

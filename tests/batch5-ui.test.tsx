@@ -77,6 +77,7 @@ describe('Batch 5 UI: Skills RTL layout, source folder, agent selection, and app
   it('Item C: OfficePage runs the highlighted agent (ceo) in single-agent chat mode', async () => {
     render(React.createElement(OfficePage));
 
+    fireEvent.click(screen.getByTestId('agent-picker-btn'));
     const ceoBtn = await screen.findByText('المدير التنفيذي');
     fireEvent.click(ceoBtn);
 

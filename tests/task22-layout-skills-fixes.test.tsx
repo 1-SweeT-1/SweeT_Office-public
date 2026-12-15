@@ -49,6 +49,7 @@ describe('Task 22: Fix Recent-Chats Overlap, Show All 13 Agents, Gate DevTools, 
     await act(async () => {});
 
     // 11th & 12th specialist agents must be selectable
+    fireEvent.click(screen.getByTestId('agent-picker-btn'));
     expect(screen.getAllByText('مهندس الفيديو والمونتاج').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('فنان 3D و Blender').length).toBeGreaterThanOrEqual(1);
 

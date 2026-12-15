@@ -72,11 +72,6 @@ describe('Task 18: v9 Space Optimization (Icon Rail + Live Dock + Fill/Fit) & 1:
     expect(screen.getByTestId('live-dock-speech').textContent).toContain('أهلاً وسهلاً! كيف يمكنني مساعدتك اليوم؟');
     expect(screen.getByTestId('live-dock-telemetry').textContent).toContain('gpt-oss-20b');
 
-    // Fill / Fit toggle exists & works
-    const fillBtn = screen.getByRole('button', { name: /ملء المساحة|Fill/i });
-    fireEvent.click(fillBtn);
-    expect(fillBtn.getAttribute('aria-pressed')).toBe('true');
-
     // Open workspace button calls window.api.openWorkspace
     const wsBtn = screen.getByRole('button', { name: /مجلد العمل|Workspace/i });
     fireEvent.click(wsBtn);

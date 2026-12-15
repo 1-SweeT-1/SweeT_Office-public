@@ -169,6 +169,18 @@ const RunsPage: React.FC = () => {
 
   const selectedRun = filteredRuns.find(r => r.id === selectedRunId);
 
+  const totalRunTokens = runHistory.reduce((acc, r) => acc + getRunTotalTokens(r), 0);
+  const completedCount = runHistory.filter((r) => r.status === 'completed').length;
+  const runningCount = runHistory.filter((r) => r.status === 'running').length;
+
+  const launchTemplate = (seedPrompt: string) => {
+    try {
+      localStorage.setItem('sweet.seedPrompt', seedPrompt);
+    } catch {}
+    selectRun(null);
+    setActivePage('office');
+  };
+
   const handleOpenInOffice = (run: typeof runHistory[number]) => {
     const firstAgent = run.steps?.[0]?.agentId;
     if (firstAgent) {
@@ -232,16 +244,96 @@ const RunsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Run History List */}
-      {filteredRuns.length === 0 ? (
-        <div className="empty">
-          <div className="icon">
-            <Calendar size={22} />
-          </div>
-          <h3>{runHistory.length > 0 ? t('no_filtered_runs') : t('no_runs')}</h3>
-          <p className="muted small">{runHistory.length > 0 ? t('empty_filtered_runs') : t('empty_runs')}</p>
+      {/* V2 Compact KPI Strip */}
+      <div className="v2-stats-row">
+        <div className="v2-stat-card">
+          <span className="k">{isAr ? 'إجمالي المهام' : 'Total Runs'}</span>
+          <span className="v">{runHistory.length}</span>
         </div>
+        <div className="v2-stat-card">
+          <span className="k">{isAr ? 'قيد التنفيذ' : 'Working'}</span>
+          <span className="v" style={{ color: 'var(--accent)' }}>{runningCount}</span>
+        </div>
+        <div className="v2-stat-card">
+          <span className="k">{isAr ? 'مكتملة' : 'Completed'}</span>
+          <span className="v" style={{ color: 'var(--ok)' }}>{completedCount}</span>
+        </div>
+        <div className="v2-stat-card">
+          <span className="k">{isAr ? 'إجمالي التوكنز' : 'Total Tokens'}</span>
+          <span className="v ltr">{totalRunTokens.toLocaleString()}</span>
+        </div>
+      </div>
+
+      {/* Run History List / Master-Detail Split */}
+      {filteredRuns.length === 0 ? (
+        runHistory.length > 0 ? (
+          <div className="empty">
+            <div className="icon">
+              <Calendar size={22} />
+            </div>
+            <h3>{t('no_filtered_runs')}</h3>
+            <p className="muted small">{t('empty_filtered_runs')}</p>
+          </div>
+        ) : (
+          <div className="v2-split-runs">
+            <div className="empty" style={{ minHeight: 280, justifyContent: 'center' }}>
+              <div className="icon">
+                <Calendar size={22} />
+              </div>
+              <h3>{t('no_runs')}</h3>
+              <p className="muted small">{t('empty_runs')}</p>
+              <button
+                type="button"
+                className="btn primary sm"
+                style={{ marginTop: 10 }}
+                onClick={() => setActivePage('office')}
+              >
+                <MessageSquare size={14} />
+                <span>{isAr ? 'فتح المكتب وبدء أول مهمة' : 'Open Office & Start First Run'}</span>
+              </button>
+            </div>
+            <div className="card pad-lg" style={{ display: 'grid', gap: 10 }}>
+              <div className="row between">
+                <strong style={{ fontSize: 13.5 }}>{isAr ? '🚀 قوالب تشغيل بضغطة واحدة' : '🚀 One-Click Launch Templates'}</strong>
+                <span className="badge">{isAr ? 'جاهز للتنفيذ' : 'Ready'}</span>
+              </div>
+              {[
+                {
+                  title: isAr ? '🎬 إنتاج فيديو ريلز 9:16 كامل' : '🎬 Produce 9:16 Motion Reel',
+                  sub: isAr ? 'كاتب المحتوى ← المصمم والفيديو ← المراجع الناقد' : 'Writer → Designer & Video → Critic',
+                  seed: isAr ? 'اعمل فيديو ريلز 9:16 احترافي (سكربت + مشاهد + دمج MP4) عن: ' : 'Create a complete 9:16 vertical motion reel about: ',
+                },
+                {
+                  title: isAr ? '📊 بحث ومقارنة موثّقة بالمصادر' : '📊 Verified Research & Comparison',
+                  sub: isAr ? 'الباحث ← المحلل ← مدقق الحقائق' : 'Researcher → Analyst → Fact Checker',
+                  seed: isAr ? 'ابحث واعمل مقارنة شاملة بالأرقام والمصادر وتوصية نهائية حول: ' : 'Research and compare options with verified sources for: ',
+                },
+                {
+                  title: isAr ? '💻 تنفيذ ميزة برمجية مع اختبار' : '💻 Build & Test Code Feature',
+                  sub: isAr ? 'المدير التنفيذي ← مهندس البرمجيات ← المراجع' : 'CEO → Software Engineer → Critic',
+                  seed: isAr ? 'صمّم ونفّذ التعديل البرمجي التالي بشكل نظيف مع التحقق من الاختبارات: ' : 'Design and implement this feature cleanly with tests: ',
+                },
+                {
+                  title: isAr ? '📣 خطة إطلاق وتسويق ومحتوى' : '📣 Launch & Marketing Campaign',
+                  sub: isAr ? 'استراتيجي التسويق ← كاتب المحتوى ← المصمم' : 'Marketing Strategist → Writer → Designer',
+                  seed: isAr ? 'ضع خطة إطلاق وتسويق عملية مع محتوى جاهز للنشر لـ: ' : 'Create a practical launch and marketing plan for: ',
+                },
+              ].map((tpl) => (
+                <button
+                  key={tpl.title}
+                  type="button"
+                  className="v2-launch-card"
+                  onClick={() => launchTemplate(tpl.seed)}
+                >
+                  <strong style={{ fontSize: 12.5 }}>{tpl.title}</strong>
+                  <span className="muted small">{tpl.sub}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )
       ) : (
+        <div className={selectedRun ? 'v2-split-runs' : undefined}>
         <div style={{ display: 'grid', gap: 8 }}>
           {filteredRuns.map((run) => {
             const isSelected = selectedRunId === run.id;
@@ -321,7 +413,6 @@ const RunsPage: React.FC = () => {
             );
           })}
         </div>
-      )}
 
       {/* Selected Run Detail */}
       {selectedRun && (
@@ -471,6 +562,8 @@ const RunsPage: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
         </div>
       )}
     </div>

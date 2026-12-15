@@ -99,11 +99,13 @@ describe('Task 16: Smart Agent Threading & 60fps Canvas Office', () => {
     expect(screen.getByText('رد المساعد العام')).toBeTruthy();
 
     // Click CEO -> automatically switches to CEO's latest conversation
+    fireEvent.click(screen.getByTestId('agent-picker-btn'));
     fireEvent.click(screen.getByRole('button', { name: /المدير التنفيذي/ }));
     expect(useRunStore.getState().activeRun?.id).toBe('run-ceo-1');
     expect(screen.getByText('رد المدير التنفيذي الحصري')).toBeTruthy();
 
     // Click Analyst (no prior runs) -> clears activeRun to start fresh with Analyst
+    fireEvent.click(screen.getByTestId('agent-picker-btn'));
     fireEvent.click(screen.getByRole('button', { name: /المحلل/ }));
     expect(useRunStore.getState().activeRun).toBeNull();
   });

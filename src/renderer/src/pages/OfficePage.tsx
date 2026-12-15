@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   Send,
   Paperclip,
-  Brain,
   X,
   AlertCircle,
   Users,
@@ -18,8 +17,6 @@ import {
   Trash2,
   ExternalLink,
   FolderOpen,
-  Maximize2,
-  Minimize2,
 } from 'lucide-react';
 import { useAppStore } from '../store/appStore';
 import { useRunStore } from '../store/runStore';
@@ -83,7 +80,16 @@ const OfficePage: React.FC = () => {
   const { activeCompany, agents, providers, lang, settings, updateSettings, saveAgent, setActivePage } = useAppStore();
   const { activeRun, isRunning, pendingApprovals, runHistory, startRun: startRunFn, followUp, selectRun, cancelRun, retryStep, loadRuns } = useRunStore();
   const storeError = useRunStore((s) => (s as { lastError?: string }).lastError);
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(() => {
+    try {
+      const seeded = localStorage.getItem('sweet.seedPrompt');
+      if (seeded) {
+        localStorage.removeItem('sweet.seedPrompt');
+        return seeded;
+      }
+    } catch {}
+    return '';
+  });
   const [mode, setMode] = useState<RunMode>('chat');
   const [selectedAgentId, setSelectedAgentId] = useState<string>(() => {
     try {
@@ -100,6 +106,7 @@ const OfficePage: React.FC = () => {
   const [runError, setRunError] = useState<string | null>(null);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [agentMenuOpen, setAgentMenuOpen] = useState(false);
   const [approvalMenuOpen, setApprovalMenuOpen] = useState(false);
   const [brainOpen, setBrainOpen] = useState(false);
   const [sidePanelOpen, setSidePanelOpen] = useState(true);
@@ -107,11 +114,38 @@ const OfficePage: React.FC = () => {
   const [hasDraggedSplit, setHasDraggedSplit] = useState(false);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const [chatsOpen, setChatsOpen] = useState(false);
+  useEffect(() => {
+    if (!modeMenuOpen && !agentMenuOpen && !chatsOpen && !approvalMenuOpen && !modelPickerOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('[data-popover-root]')) return;
+      setModeMenuOpen(false);
+      setAgentMenuOpen(false);
+      setChatsOpen(false);
+      setApprovalMenuOpen(false);
+      setModelPickerOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [modeMenuOpen, agentMenuOpen, chatsOpen, approvalMenuOpen, modelPickerOpen]);
   const [chatQuery, setChatQuery] = useState('');
   const [chatScope, setChatScope] = useState<'agent' | 'all'>('agent');
   const [hideFailedRuns, setHideFailedRuns] = useState(true);
-  const [fitMode, setFitMode] = useState<'fit' | 'fill'>('fill');
+  const fitMode = 'fit' as const;
   const [elapsedSec, setElapsedSec] = useState(0);
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setChatsOpen(false);
+        setModeMenuOpen(false); setAgentMenuOpen(false);
+        setModelPickerOpen(false);
+        setApprovalMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, []);
+
   useEffect(() => {
     if (!isRunning) {
       setElapsedSec(0);
@@ -266,12 +300,11 @@ const OfficePage: React.FC = () => {
   const activeRunTokens = (activeRun?.steps || []).reduce((sum, s) => sum + getStepTokens(s), 0);
 
   const findLatestAgentRun = (agentId: string) => {
-    const chatMatch = runHistory.find(
-      (r) =>
-        r.mode === 'chat' &&
-        (r.steps?.some((s) => s.agentId === agentId) ?? false)
+    if (!agentId) return null;
+    const directMatch = runHistory.find(
+      (r) => r.mode === 'chat' && r.steps?.[0]?.agentId === agentId && r.status !== 'failed'
     );
-    if (chatMatch) return chatMatch;
+    if (directMatch) return directMatch;
     return runHistory.find((r) => r.mode === 'chat' && r.steps?.[0]?.agentId === agentId) || null;
   };
 
@@ -279,8 +312,10 @@ const OfficePage: React.FC = () => {
     setSelectedAgentId(id);
     setMode('chat');
     setChatsOpen(false);
+    setAgentMenuOpen(false);
+    setModeMenuOpen(false);
     if (openSide) setSidePanelOpen(true);
-    if (!isRunning && activeRun) {
+    if (!isRunning) {
       const match = findLatestAgentRun(id);
       selectRun(match);
     }
@@ -304,8 +339,8 @@ const OfficePage: React.FC = () => {
         return false;
       }
       if (chatScope === 'agent' && activeAgentId) {
-        const hasAgent = run.steps?.some((s) => s.agentId === activeAgentId);
-        if (!hasAgent) return false;
+        const isOwner = run.steps?.[0]?.agentId === activeAgentId;
+        if (!isOwner) return false;
       }
       if (q) {
         const title = getRunTitle(run).toLowerCase();
@@ -402,7 +437,7 @@ const OfficePage: React.FC = () => {
         height: 'calc(100dvh - 48px)',
         width: '100%',
         overflow: 'hidden',
-        padding: 10,
+        padding: 0,
       }}
     >
       <div
@@ -417,15 +452,15 @@ const OfficePage: React.FC = () => {
           display: 'grid',
           gridTemplateColumns: sidePanelOpen
             ? hasDraggedSplit
-              ? `minmax(0, 1fr) 8px clamp(290px, ${100 - splitPct}%, 680px)`
-              : 'minmax(0, 1fr) 8px clamp(290px, 32%, 440px)'
+              ? `minmax(0, 1fr) 10px clamp(320px, ${100 - splitPct}%, 680px)`
+              : 'minmax(0, 1fr) 10px clamp(320px, 27%, 410px)'
             : '1fr',
           gap: 0,
           alignItems: 'stretch',
         }}
       >
       {/* Primary Live Office Studio + Live Telemetry Dock */}
-      <div style={{ display: 'grid', gridTemplateRows: 'auto minmax(0, 1fr) auto', gap: 6, height: '100%', minHeight: 0, minWidth: 0 }}>
+      <div style={{ display: 'grid', gridTemplateRows: 'auto minmax(0, 1fr) auto', gap: 8, height: '100%', minHeight: 0, minWidth: 0, padding: '10px 12px' }}>
         <div className="row between wrap" style={{ gap: 6, minHeight: 32 }}>
           <div className="row" style={{ gap: 8 }}>
             <h1 style={{ margin: 0, fontSize: 15.5 }}>{isAr ? 'مكتب العمل الذكي' : 'SweeT Office'}</h1>
@@ -433,45 +468,15 @@ const OfficePage: React.FC = () => {
               {agents.length} {isAr ? 'وكلاء' : 'agents'}
             </span>
           </div>
-          <div className="row" style={{ gap: 4 }}>
-            <button
-              type="button"
-              className={`btn ghost sm ${fitMode === 'fit' ? 'active' : ''}`}
-              aria-pressed={fitMode === 'fit'}
-              onClick={() => setFitMode('fit')}
-              style={{ fontSize: 11, padding: '3px 8px' }}
-              title={isAr ? 'إظهار كامل الغرف' : 'Fit all rooms'}
-            >
-              <Minimize2 size={13} />
-              <span>{isAr ? 'عرض الغرف' : 'Fit'}</span>
-            </button>
-            <button
-              type="button"
-              className={`btn ghost sm ${fitMode === 'fill' ? 'active' : ''}`}
-              aria-pressed={fitMode === 'fill'}
-              onClick={() => setFitMode('fill')}
-              style={{ fontSize: 11, padding: '3px 8px' }}
-              title={isAr ? 'ملء مساحة المكتب بالكامل' : 'Fill viewport'}
-            >
-              <Maximize2 size={13} />
-              <span>{isAr ? 'ملء المساحة' : 'Fill'}</span>
-            </button>
+          <div className="row" style={{ gap: 6 }}>
             <button
               type="button"
               className="btn ghost sm"
               onClick={() => setSidePanelOpen((v) => !v)}
               title={sidePanelOpen ? (isAr ? 'طي الشات / توسيع المكتب' : 'Collapse chat') : (isAr ? 'إظهار لوحة الشات' : 'Show chat panel')}
             >
-              {sidePanelOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
-              <span>{sidePanelOpen ? (isAr ? 'توسيع المكتب' : 'Expand') : (isAr ? 'إظهار الشات' : 'Show Chat')}</span>
-            </button>
-            <button
-              type="button"
-              className="btn ghost sm"
-              onClick={() => setBrainOpen(true)}
-              title={t('brainTitle')}
-            >
-              <Brain size={15} />
+              {sidePanelOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
+              <span>{sidePanelOpen ? (isAr ? 'توسيع المكتب' : 'Expand') : (isAr ? 'إظهار الشات' : 'Show chat')}</span>
             </button>
           </div>
         </div>
@@ -496,16 +501,18 @@ const OfficePage: React.FC = () => {
           </React.Suspense>
         </div>
 
-        {/* Live Telemetry & 1:1 Speech Sync Dock (Eliminates wasted bottom void) */}
+        {/* Live Telemetry & 1:1 Speech Sync Dock (V2 Compact 40px Bar + 2px Progress Line) */}
         <div
           className="live-dock-bar"
           style={{
             display: 'grid',
-            gridTemplateColumns: 'minmax(0, 1.4fr) minmax(0, 1fr) auto',
-            gap: 8,
+            gridTemplateColumns: 'minmax(0, 1.5fr) minmax(0, 1fr) auto',
+            gap: 6,
             alignItems: 'stretch',
+            paddingTop: isRunning ? 3 : 0,
           }}
         >
+          {isRunning && <div className="v2-dock-progress" />}
           <div
             data-testid="live-dock-speech"
             className="card"
@@ -639,10 +646,10 @@ const OfficePage: React.FC = () => {
         </div>
       )}
 
-      {/* Smart Compact Chat Sidebar (~38%) */}
+      {/* Smart Compact Chat Sidebar (Studio Dock) */}
       {sidePanelOpen && (
       <div
-        className="card"
+        className="card v2-chat-dock"
         style={{
           position: 'relative',
           display: 'grid',
@@ -656,7 +663,8 @@ const OfficePage: React.FC = () => {
         {/* Top Compact Controls Bar (Sleek 1-row header + Agent strip) */}
         <div style={{ padding: '7px 10px', borderBottom: '1px solid var(--border)', display: 'grid', gap: 6, minWidth: 0 }}>
           <div className="row between" style={{ gap: 6, minHeight: 28, minWidth: 0 }}>
-            <div style={{ position: 'relative', display: 'inline-flex' }}>
+            <div className="row" style={{ gap: 5, minWidth: 0, flex: '1 1 auto' }}>
+            <div data-popover-root="1" style={{ position: 'relative', display: 'inline-flex' }}>
               {(() => {
                 const curMode = MODES.find((m) => m.id === mode) || MODES[MODES.length - 1];
                 const curShort = isAr
@@ -670,7 +678,8 @@ const OfficePage: React.FC = () => {
                       aria-label={isAr ? 'وضع التنفيذ' : 'Run Mode'}
                       aria-expanded={modeMenuOpen}
                       onClick={() => {
-                        setModeMenuOpen((v) => !v);
+                        setModeMenuOpen((v) => !v); setAgentMenuOpen(false);
+                        setChatsOpen(false);
                         setApprovalMenuOpen(false);
                         setModelPickerOpen(false);
                       }}
@@ -695,7 +704,7 @@ const OfficePage: React.FC = () => {
                           top: 'calc(100% + 5px)',
                           insetInlineStart: 0,
                           zIndex: 60,
-                          minWidth: 190,
+                          minWidth: 235,
                           background: 'var(--surface)',
                           border: '1px solid var(--border)',
                           borderRadius: 10,
@@ -705,25 +714,103 @@ const OfficePage: React.FC = () => {
                           gap: 3,
                         }}
                       >
-                        {MODES.map((m) => (
-                          <button
-                            key={m.id}
-                            type="button"
-                            className={`btn ghost sm ${mode === m.id ? 'active' : ''}`}
-                            aria-pressed={mode === m.id}
-                            onClick={() => {
-                              setMode(m.id);
-                              setModeMenuOpen(false);
-                            }}
-                            style={{ justifyContent: 'flex-start', padding: '5px 8px', fontSize: 11.5, gap: 6 }}
-                          >
-                            {m.icon}
-                            <span>{isAr ? m.ar : m.en}</span>
-                          </button>
-                        ))}
+                        {MODES.map((m) => {
+                          const sub: Record<string, { ar: string; en: string }> = {
+                            chat: { ar: 'كلم وكيل واحد أو المدير التنفيذي', en: 'Talk to one agent or CEO' },
+                            company: { ar: 'المدير يوزّع المهمة على الفريق', en: 'CEO delegates across team' },
+                            council: { ar: 'عدة وكلاء يردون وتقارن بينهم', en: 'Compare multiple agents' },
+                            pipeline: { ar: 'تسليم متتابع خطوة بخطوة', en: 'Sequential handoff chain' },
+                          };
+                          const active = mode === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              className={`btn ghost sm ${active ? 'active' : ''}`}
+                              aria-pressed={active}
+                              onClick={() => {
+                                setMode(m.id);
+                                setModeMenuOpen(false); setAgentMenuOpen(false);
+                              }}
+                              style={{
+                                justifyContent: 'flex-start', height: 'auto', minHeight: 42, whiteSpace: 'normal', lineHeight: 1.35,
+                                alignItems: 'flex-start',
+                                padding: '6px 9px',
+                                fontSize: 11.5,
+                                gap: 8,
+                                textAlign: 'start',
+                                borderRadius: 7,
+                                border: active ? '1px solid var(--accent)' : '1px solid transparent',
+                                background: active ? 'rgba(94,106,210,0.12)' : 'transparent',
+                              }}
+                            >
+                              <span style={{ marginTop: 2, flexShrink: 0 }}>{m.icon}</span>
+                              <span style={{ display: 'grid', gap: 1 }}>
+                                <span style={{ fontWeight: 600 }}>{isAr ? m.ar : m.en}</span>
+                                <span className="muted" style={{ fontSize: 10 }}>{sub[m.id] ? (isAr ? sub[m.id].ar : sub[m.id].en) : ''}</span>
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </>
+                );
+              })()}
+            </div>
+
+              {mode === 'chat' && agents.length > 0 && (() => {
+                const curAg = agents.find((a) => a.id === activeAgentId) || agents[0];
+                const curAgName = getAgentName(curAg.id);
+                const curAgColor = (curAg as any).color || 'var(--accent)';
+                return (
+                  <div data-popover-root="1" style={{ position: 'relative', display: 'inline-flex', minWidth: 0 }}>
+                    <button
+                      type="button"
+                      data-testid="agent-picker-btn"
+                      className={`btn ghost sm ${agentMenuOpen ? 'active' : ''}`}
+                      aria-label={isAr ? 'اختيار الوكيل' : 'Select agent'}
+                      aria-expanded={agentMenuOpen}
+                      onClick={() => {
+                        setAgentMenuOpen((v) => !v);
+                        setModeMenuOpen(false);
+                        setChatsOpen(false);
+                        setApprovalMenuOpen(false);
+                        setModelPickerOpen(false);
+                      }}
+                      style={{ padding: '4px 8px', fontSize: 11.5, border: agentMenuOpen ? '1px solid var(--accent)' : '1px solid var(--border)', background: 'var(--surface-2, rgba(255,255,255,0.03))', borderRadius: 8, gap: 5, maxWidth: 132, whiteSpace: 'nowrap', overflow: 'hidden' }}
+                    >
+                      <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: curAgColor, flexShrink: 0 }} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>{curAgName}</span>
+                      <span style={{ fontSize: 10, opacity: 0.7, flexShrink: 0 }}>▾</span>
+                    </button>
+                    {agentMenuOpen && (
+                      <div role="menu" aria-label={isAr ? 'قائمة الوكلاء' : 'Agents list'} style={{ position: 'absolute', top: 'calc(100% + 6px)', insetInlineStart: 0, zIndex: 65, minWidth: 230, maxHeight: 340, overflowY: 'auto', background: 'var(--surface)', border: '1px solid var(--border-strong, var(--border))', borderRadius: 11, padding: 5, boxShadow: '0 14px 36px rgba(0,0,0,0.55)', display: 'grid', gap: 3 }}>
+                        {agents.map((agent) => {
+                          const agName = getAgentName(agent.id);
+                          const isSelected = activeAgentId === agent.id;
+                          const agChats = runHistory.filter((r) => r.mode === 'chat' && r.steps?.[0]?.agentId === agent.id).length;
+                          const agColor = (agent as any).color || 'var(--accent)';
+                          return (
+                            <button
+                              key={agent.id}
+                              type="button"
+                              className={`btn ghost sm ${isSelected ? 'active' : ''}`}
+                              aria-pressed={isSelected}
+                              onClick={() => { handleSelectAgent(agent.id, false); setAgentMenuOpen(false); }}
+                              style={{ justifyContent: 'space-between', padding: '6px 8px', fontSize: 11.5, gap: 8, borderRadius: 8, border: isSelected ? '1px solid var(--accent)' : '1px solid transparent', background: isSelected ? 'rgba(94,106,210,0.14)' : 'transparent' }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                                <span className="avatar sm" style={{ background: agColor, width: 20, height: 20, fontSize: 10, borderRadius: 6, flexShrink: 0 }}>{agName.slice(0, 1).toUpperCase()}</span>
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: isSelected ? 700 : 500 }}>{agName}</span>
+                              </span>
+                              {agChats > 0 && <span className="muted" style={{ fontSize: 10.5, fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>{agChats}</span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
               })()}
             </div>
@@ -736,6 +823,7 @@ const OfficePage: React.FC = () => {
                 onClick={() => {
                   selectRun(null);
                   setChatsOpen(false);
+                  setModeMenuOpen(false); setAgentMenuOpen(false);
                 }}
                 title={isAr ? 'محادثة جديدة' : 'New chat'}
                 style={{ padding: '4px 9px', fontSize: 11.5, borderRadius: 8 }}
@@ -746,8 +834,9 @@ const OfficePage: React.FC = () => {
               <button
                 type="button"
                 className={`btn ghost sm ${chatsOpen ? 'active' : ''}`}
+                data-popover-root="1"
                 aria-expanded={chatsOpen}
-                onClick={() => setChatsOpen((v) => !v)}
+                onClick={() => { setChatsOpen((v) => !v); setAgentMenuOpen(false); setModeMenuOpen(false); setModeMenuOpen(false); setAgentMenuOpen(false); setApprovalMenuOpen(false); setModelPickerOpen(false); }}
                 title={t('recent_runs')}
                 style={{
                   padding: '4px 9px',
@@ -758,79 +847,35 @@ const OfficePage: React.FC = () => {
               >
                 <MessageSquare size={13} />
                 <span>{isAr ? 'المحادثات' : 'Chats'}</span>
-                {runHistory.length > 0 && (
-                  <span className="muted" style={{ fontSize: 10.5, fontVariantNumeric: 'tabular-nums' }}>
-                    ({runHistory.length})
-                  </span>
-                )}
+                {(() => {
+                  const agentCount = activeAgentId
+                    ? runHistory.filter((r) => r.steps?.[0]?.agentId === activeAgentId && (!hideFailedRuns || r.status !== 'failed' || (r.steps && r.steps.length > 0))).length
+                    : runHistory.length;
+                  return agentCount > 0 ? (
+                    <span className="muted" style={{ fontSize: 10.5, fontVariantNumeric: 'tabular-nums' }}>
+                      ({agentCount})
+                    </span>
+                  ) : null;
+                })()}
               </button>
             </div>
           </div>
 
-          {agents.length > 0 && (
-            <div className="chips" style={{ flexWrap: 'nowrap', overflowX: 'auto', gap: 4, paddingBottom: 3, scrollbarWidth: 'thin', minWidth: 0 }}>
-              {agents.map((agent) => {
-                const name = getAgentName(agent.id);
-                const isSelected = activeAgentId === agent.id;
-                const agentHasChats = runHistory.some((r) => r.steps?.some((s) => s.agentId === agent.id));
-                return (
-                  <button
-                    key={agent.id}
-                    type="button"
-                    className={`chip ${isSelected ? 'active' : ''}`}
-                    aria-pressed={isSelected}
-                    onClick={() => handleSelectAgent(agent.id, false)}
-                    ref={isSelected ? (el) => { el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } : undefined}
-                    style={{
-                      padding: '3px 8px',
-                      fontSize: 11.5,
-                      whiteSpace: 'nowrap',
-                      flexShrink: 0,
-                      borderColor: isSelected ? 'var(--accent)' : 'var(--border)',
-                    }}
-                  >
-                    <span
-                      className="avatar sm"
-                      style={{
-                        background: (agent as { color?: string }).color || 'var(--accent)',
-                        width: 16,
-                        height: 16,
-                        fontSize: 9.5,
-                      }}
-                    >
-                      {name.slice(0, 1).toUpperCase()}
-                    </span>
-                    <span>{name}</span>
-                    {agentHasChats && (
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          width: 5,
-                          height: 5,
-                          borderRadius: '50%',
-                          background: isSelected ? 'var(--accent)' : 'var(--success)',
-                          opacity: 0.85,
-                        }}
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          
         </div>
 
         {/* Smart Conversations Popover */}
         {chatsOpen && (
           <div
             role="dialog"
+            data-popover-root="1"
             aria-label={isAr ? 'المحادثات السابقة' : 'Conversation history'}
             style={{
               position: 'absolute',
-              top: 42,
+              top: 52,
               insetInlineStart: 8,
               insetInlineEnd: 8,
-              zIndex: 30,
+              zIndex: 55,
               maxHeight: '64%',
               display: 'grid',
               gridTemplateRows: 'auto auto 1fr auto',
@@ -850,7 +895,7 @@ const OfficePage: React.FC = () => {
                 value={chatQuery}
                 onChange={(e) => setChatQuery(e.target.value)}
                 placeholder={isAr ? 'ابحث في محادثات...' : 'Search chats...'}
-                style={{ flex: 1, minWidth: 0, width: '100%', paddingInlineStart: 28, fontSize: 12, height: 30 }}
+                style={{ flex: 1, minWidth: 0, width: '100%', paddingInlineStart: 28, fontSize: 12, height: 30, outline: 'none', boxShadow: 'none' }}
                 autoFocus
               />
               <button
@@ -1009,36 +1054,39 @@ const OfficePage: React.FC = () => {
           {(!activeRun || (!isRunning && (activeRun.steps?.length || 0) === 0)) ? (
             <div style={{ textAlign: 'center', padding: '18px 10px', display: 'grid', gap: 10, alignContent: 'center', minHeight: '100%' }}>
               {(() => {
+                if (mode !== 'chat') {
+                  const TEAM_EMPTY_META: Record<string, { icon: string; color: string; titleAr: string; titleEn: string; descAr: string; descEn: string }> = {
+                    company: { icon: '🏢', color: '#5e6ad2', titleAr: 'شركة سويت أوفيس الكاملة', titleEn: 'Full Virtual Company', descAr: 'المدير التنفيذي يوزّع مهمتك على الفريق المتخصص ويراجع التسليم قبل النهاية.', descEn: 'The CEO delegates your goal across specialists and reviews before delivery.' },
+                    council: { icon: '👥', color: '#7c3aed', titleAr: 'مجلس المقارنة', titleEn: 'Advisory Council', descAr: 'عدة وكلاء يناقشون المهمة من زوايا مختلفة ويخرجون بأفضل قرار.', descEn: 'Multiple specialists debate and compare options to reach the strongest plan.' },
+                    chain: { icon: '🔀', color: '#0ea5e9', titleAr: 'سلسلة التسليم', titleEn: 'Handoff Pipeline', descAr: 'الوكلاء ينجزون المهمة بالتتابع وكل خطوة تسلّم للخطوة التالية.', descEn: 'Specialists execute sequentially, handing verified outputs to the next step.' },
+                  };
+                  const tm = TEAM_EMPTY_META[mode] || TEAM_EMPTY_META.company;
+                  return (
+                    <>
+                      <div style={{ display: 'grid', gap: 6, justifyItems: 'center', marginBottom: 2 }}>
+                        <div style={{ width: 44, height: 44, borderRadius: 13, background: tm.color, display: 'grid', placeItems: 'center', fontSize: 20, color: '#fff', boxShadow: '0 6px 18px rgba(0,0,0,0.35)' }}>{tm.icon}</div>
+                        <div style={{ fontSize: 14.5, fontWeight: 700 }}>{isAr ? tm.titleAr : tm.titleEn}</div>
+                      </div>
+                      <p className="small muted" style={{ margin: 0, fontSize: 12 }}>{isAr ? tm.descAr : tm.descEn}</p>
+                    </>
+                  );
+                }
                 const curAg = agents.find((a) => a.id === activeAgentId);
-                if (!curAg) return null;
+                if (!curAg) return <p className="small muted" style={{ margin: 0, fontSize: 12 }}>{t('heroSub')}</p>;
                 const agName = getAgentName(curAg.id);
-                const shortM = String(curAg.model || 'auto').split('/').pop() || 'auto';
+                const rawM = String(curAg.model || 'auto').split('/').pop() || 'auto';
+                const shortM = rawM.replace(/-(Instruct|Chat)?-GGUF$/i, '').replace(/-Instruct$/i, '');
                 return (
-                  <div style={{ display: 'grid', gap: 6, justifyItems: 'center', marginBottom: 2 }}>
-                    <div
-                      style={{
-                        width: 40,
-                        height: 40,
-                        borderRadius: 12,
-                        background: (curAg as any).color || 'var(--accent)',
-                        display: 'grid',
-                        placeItems: 'center',
-                        fontWeight: 700,
-                        fontSize: 16,
-                        color: '#fff',
-                        boxShadow: '0 6px 18px rgba(0,0,0,0.35)',
-                      }}
-                    >
-                      {agName.slice(0, 1).toUpperCase()}
+                  <>
+                    <div style={{ display: 'grid', gap: 6, justifyItems: 'center', marginBottom: 2 }}>
+                      <div style={{ width: 40, height: 40, borderRadius: 12, background: (curAg as any).color || 'var(--accent)', display: 'grid', placeItems: 'center', fontWeight: 700, fontSize: 16, color: '#fff', boxShadow: '0 6px 18px rgba(0,0,0,0.35)' }}>{agName.slice(0, 1).toUpperCase()}</div>
+                      <div style={{ fontSize: 14.5, fontWeight: 700 }}>{agName}</div>
+                      <span className="badge ltr" title={rawM} style={{ fontSize: 10.5, padding: '2px 8px', opacity: 0.85 }}>{shortM}</span>
                     </div>
-                    <div style={{ fontSize: 14.5, fontWeight: 700 }}>{agName}</div>
-                    <span className="badge ltr" style={{ fontSize: 10.5, padding: '2px 8px', opacity: 0.85 }}>
-                      {shortM}
-                    </span>
-                  </div>
+                    <p className="small muted" style={{ margin: 0, fontSize: 12 }}>{t('heroSub')}</p>
+                  </>
                 );
               })()}
-              <p className="small muted" style={{ margin: 0, fontSize: 12 }}>{t('heroSub')}</p>
               {(() => {
                 const rolePrompts: Record<string, Array<{ label: string; text: string }>> = {
                   designer: isAr
@@ -1092,22 +1140,24 @@ const OfficePage: React.FC = () => {
                       { label: '🔎 Research & Brief', text: 'Research and summarize key insights on: ' },
                     ]);
                 return (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 6, marginTop: 2 }}>
+                  <div style={{ display: 'grid', gap: 6, marginTop: 8, textAlign: 'start', width: '100%' }}>
+                    <span className="small muted" style={{ fontSize: 11 }}>
+                      {isAr ? '⚡ انطلاق سريع:' : '⚡ Quick launch:'}
+                    </span>
                     {items.map((qp) => (
                       <button
                         key={qp.label}
                         type="button"
-                        className="btn ghost sm"
-                        onClick={() => setPrompt(qp.text)}
-                        style={{
-                          fontSize: 11,
-                          padding: '4px 9px',
-                          borderRadius: 999,
-                          border: '1px solid var(--border)',
-                          background: 'var(--surface)',
+                        className="v2-launch-card"
+                        onClick={() => {
+                          setPrompt(qp.text);
+                          textareaRef.current?.focus();
                         }}
                       >
-                        {qp.label}
+                        <strong style={{ fontSize: 12 }}>{qp.label}</strong>
+                        <span className="muted" style={{ fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {qp.text}
+                        </span>
                       </button>
                     ))}
                   </div>
@@ -1523,24 +1573,47 @@ const OfficePage: React.FC = () => {
             borderTop: '1px solid var(--border)',
             borderRadius: 0,
             boxShadow: 'none',
+            outline: 'none',
             padding: '10px',
             background: 'transparent',
           }}
         >
-          {activeRun && !isRunning && mode === 'chat' && activeRun.status !== 'failed' && activeRun.steps?.some((s) => s.status === 'completed') && (() => {
-            const rawTitle = getRunTitle(activeRun);
-            const isRawId = !rawTitle || rawTitle === activeRun.id || rawTitle === activeRun.id.slice(0, 8);
-            const safeLabel = isRawId
-              ? (getAgentName(activeRun.steps?.[0]?.agentId || activeAgentId) || (isAr ? 'المحادثة الحالية' : 'Current chat'))
-              : rawTitle;
-            return (
-              <div
-                className="small muted"
-                style={{ marginBottom: 6, fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-              >
-                {isAr ? `متابعة: ${safeLabel}` : `Continuing: ${safeLabel}`}
-              </div>
-            );
+          {!isRunning && mode === 'chat' && (() => {
+            const isContinuing = Boolean(activeRun && activeRun.status !== 'failed' && activeRun.steps?.some((s) => s.status === 'completed'));
+            const currentAgName = getAgentName(activeAgentId) || (isAr ? 'الوكيل' : 'Agent');
+            if (isContinuing && activeRun) {
+              const rawTitle = getRunTitle(activeRun);
+              const isRawId = !rawTitle || rawTitle === activeRun.id || rawTitle === activeRun.id.slice(0, 8);
+              const safeLabel = isRawId ? currentAgName : rawTitle;
+              return (
+                <div
+                  className="row between"
+                  style={{
+                    marginBottom: 6,
+                    padding: '4px 8px',
+                    borderRadius: 8,
+                    background: 'rgba(94,106,210,0.10)',
+                    border: '1px solid rgba(94,106,210,0.28)',
+                    gap: 6,
+                    fontSize: 11,
+                  }}
+                >
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                    {isAr ? `متابعة (${currentAgName}): ${safeLabel}` : `Continuing (${currentAgName}): ${safeLabel}`}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    onClick={() => { selectRun(null); setChatsOpen(false); }}
+                    style={{ padding: '1px 7px', fontSize: 10.5, whiteSpace: 'nowrap', flexShrink: 0, borderRadius: 6 }}
+                  >
+                    <Plus size={11} />
+                    <span>{isAr ? 'جديد' : 'New'}</span>
+                  </button>
+                </div>
+              );
+            }
+            return null;
           })()}
 
           <div
@@ -1613,7 +1686,7 @@ const OfficePage: React.FC = () => {
                 const currentMode = String((settings as any)?.approvalMode || 'balanced').toLowerCase();
                 const cur = presets.find((p) => p.id === currentMode) || presets[1];
                 return (
-                  <div style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
+                  <div data-popover-root="1" style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
                     <button
                       type="button"
                       className="btn sm"
@@ -1623,7 +1696,7 @@ const OfficePage: React.FC = () => {
                       onClick={() => {
                         setApprovalMenuOpen((v) => !v);
                         setModelPickerOpen(false);
-                        setModeMenuOpen(false);
+                        setModeMenuOpen(false); setAgentMenuOpen(false);
                       }}
                       style={{
                         padding: '3px 8px',
@@ -1680,7 +1753,8 @@ const OfficePage: React.FC = () => {
                 const curAg = agents.find((a) => a.id === activeAgentId);
                 if (!curAg) return null;
                 const curModel = String(curAg.model || 'auto');
-                const shortModelLabel = curModel.includes('/') ? curModel.split('/').pop() || curModel : curModel;
+                const rawModelLabel = curModel.includes('/') ? curModel.split('/').pop() || curModel : curModel;
+                const shortModelLabel = rawModelLabel.replace(/-(Instruct|Chat)?-GGUF$/i, '').replace(/-Instruct$/i, '');
                 const isWeakAuto = curAg.providerId === 'freellmapi' && curModel === 'auto';
                 const modelOptions: Array<{ providerId: string; providerName: string; model: string }> = [];
                 for (const prov of (providers || [])) {
@@ -1698,13 +1772,13 @@ const OfficePage: React.FC = () => {
                   }
                 }
                 return (
-                  <div style={{ position: 'relative', display: 'inline-flex', minWidth: 0, flex: '1 1 auto' }}>
+                  <div data-popover-root="1" style={{ position: 'relative', display: 'inline-flex', minWidth: 0, flex: '1 1 auto' }}>
                     <button
                       type="button"
                       onClick={() => {
                         setModelPickerOpen((v) => !v);
                         setApprovalMenuOpen(false);
-                        setModeMenuOpen(false);
+                        setModeMenuOpen(false); setAgentMenuOpen(false);
                       }}
                       title={
                         isWeakAuto

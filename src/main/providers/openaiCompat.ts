@@ -287,6 +287,11 @@ export function createConversation(opts: {
       requestBody.temperature = temperature ?? 0.7;
       requestBody.messages = conversation.messages;
       requestBody.stream = stream;
+      if (/^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(baseUrl)) {
+        requestBody.presence_penalty = 0.45;
+        requestBody.repeat_penalty = 1.10;
+        requestBody.repeat_last_n = 96;
+      }
 
       // Include tools if defined
       if (Object.keys(conversation.toolDefinitions).length > 0) {
@@ -586,6 +591,11 @@ export async function sendToolResults(
   requestBody.max_tokens = opts.maxTokens || 4096;
   requestBody.temperature = opts.temperature ?? 0.7;
   requestBody.stream = opts.stream;
+  if (/^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(baseUrl)) {
+    requestBody.presence_penalty = 0.45;
+    requestBody.repeat_penalty = 1.10;
+    requestBody.repeat_last_n = 96;
+  }
 
   // Include tools if defined
   if (opts.toolDefinitions && Object.keys(opts.toolDefinitions).length > 0) {

@@ -64,7 +64,7 @@ const SettingsPage: React.FC = () => {
 
   const [localSettings, setLocalSettings] = useState<AppSettings>(settings);
   const [hasChanges, setHasChanges] = useState(false);
-  const [activeTab, setActiveTab] = useState<'all' | 'general' | 'models' | 'workspace' | 'schedules'>('all');
+  const [activeTab, setActiveTab] = useState<'workspace' | 'general' | 'models' | 'schedules'>('workspace');
 
   const handleSettingChange = (key: keyof AppSettings, value: any) => {
     setLocalSettings(prev => ({ ...prev, [key]: value }));
@@ -120,14 +120,14 @@ const SettingsPage: React.FC = () => {
         </div>
       </div>
 
-      <div className="tabs" style={{ marginBottom: 16 }}>
+      <div className="v2-split-settings">
+      <div className="tabs v2-settings-nav">
         {(
           [
-            { id: 'all', ar: 'الكل', en: 'All' },
-            { id: 'general', ar: 'عام', en: 'General' },
-            { id: 'models', ar: 'النماذج والأداء', en: 'Models & Performance' },
-            { id: 'workspace', ar: 'مساحة العمل والمهارات', en: 'Workspace & Skills' },
-            { id: 'schedules', ar: 'المهام المجدولة', en: 'Schedules' },
+            { id: 'workspace', ar: '📁 مساحة العمل والمهارات', en: '📁 Workspace & Skills' },
+            { id: 'general', ar: '⚙️ عام والمظهر', en: '⚙️ General' },
+            { id: 'models', ar: '🧠 النماذج والأداء', en: '🧠 Models & Performance' },
+            { id: 'schedules', ar: '⏰ المهام المجدولة', en: '⏰ Schedules' },
           ] as const
         ).map(tab => (
           <button
@@ -136,13 +136,15 @@ const SettingsPage: React.FC = () => {
             className={`tab ${activeTab === tab.id ? 'active' : ''}`}
             onClick={() => setActiveTab(tab.id)}
           >
-            {isAr ? tab.ar : tab.en}
+            <span>{isAr ? tab.ar : tab.en}</span>
           </button>
         ))}
       </div>
 
-      {(activeTab === 'all' || activeTab === 'general') && (
-      <div className="card pad-lg" style={{ marginBottom: 14 }}>
+      <div className="grid v2-settings-panel" style={{ gap: 14, minWidth: 0 }}>
+
+      {activeTab === 'general' && (
+      <div className="card pad-lg">
         <h2 style={{ margin: '0 0 12px 0', fontSize: '16px', fontWeight: 650 }}>{isAr ? 'الإعدادات العامة' : 'General'}</h2>
 
         <div className="setting-row">
@@ -206,8 +208,8 @@ const SettingsPage: React.FC = () => {
       </div>
       )}
 
-      {(activeTab === 'all' || activeTab === 'models') && (
-      <div className="card pad-lg" style={{ marginBottom: 14 }}>
+      {activeTab === 'models' && (
+      <div className="card pad-lg">
         <h2 style={{ margin: '0 0 12px 0', fontSize: '16px', fontWeight: 650 }}>{isAr ? 'النماذج والأداء' : 'Models & Performance'}</h2>
         <div className="setting-row">
           <div className="text">
@@ -331,8 +333,8 @@ const SettingsPage: React.FC = () => {
       </div>
       )}
 
-      {(activeTab === 'all' || activeTab === 'workspace') && (
-      <>
+      {activeTab === 'workspace' && (
+      <div className="v2-settings-full" style={{ display: 'grid', gap: 10 }}>
       <div className="section-title">
         <span>{t('workspace')}</span>
         <span className="line" />
@@ -377,15 +379,14 @@ const SettingsPage: React.FC = () => {
             <strong>{t('workspace_dir')}</strong>
             <span>{t('workspace_dir_sub')}</span>
           </div>
-          <div className="control row" style={{ gap: '8px' }}>
+          <div className="control v2-path-row">
             <input
               type="text"
-              className="input ltr"
+              className="input ltr v2-path-input"
               value={localSettings.defaultWorkspace || ''}
               placeholder={effectiveWorkspace || ''}
               onChange={(e) => handleSettingChange('defaultWorkspace', e.target.value)}
               readOnly
-              style={{ minWidth: '240px' }}
             />
             <button
               className="btn icon ghost"
@@ -414,13 +415,12 @@ const SettingsPage: React.FC = () => {
             <strong>{t('skills_dir')}</strong>
             <span>{t('skills_dir_sub')}</span>
           </div>
-          <div className="control row" style={{ gap: '8px' }}>
+          <div className="control v2-path-row">
             <input
               type="text"
-              className="input ltr"
+              className="input ltr v2-path-input"
               value={localSettings.skillsDir || ''}
               onChange={(e) => handleSettingChange('skillsDir', e.target.value)}
-              style={{ minWidth: '240px' }}
             />
             <button
               className="btn icon ghost"
@@ -446,11 +446,11 @@ const SettingsPage: React.FC = () => {
           </div>
         </div>
       </div>
-      </>
+      </div>
       )}
 
-      {(activeTab === 'all' || activeTab === 'schedules') && (
-      <>
+      {activeTab === 'schedules' && (
+      <div className="v2-settings-full" style={{ display: 'grid', gap: 10 }}>
       <div className="section-title">
         <span>{t('scheduler_list')} ({schedules.length})</span>
         <span className="line" />
@@ -490,8 +490,10 @@ const SettingsPage: React.FC = () => {
           </div>
         )}
       </div>
-      </>
+      </div>
       )}
+      </div>
+      </div>
     </>
   );
 };
