@@ -176,7 +176,7 @@ export async function runCommand(
       : RUN_COMMAND_DEFAULT_TIMEOUT_MS;
 
   return new Promise((resolve) => {
-    const env = buildAllowlistedScriptEnv(process.env, { LANG: process.env.LANG || 'en_US.UTF-8' });
+    const env = buildAllowlistedScriptEnv(process.env, { LANG: process.env.LANG || 'en_US.UTF-8', PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', JOBS: '1' });
 
     const child = spawn(command, {
       cwd: safeCwd,

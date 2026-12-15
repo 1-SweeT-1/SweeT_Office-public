@@ -3331,3 +3331,50 @@ a {
     opacity: 0.6;
   }
 }
+
+/* === Chat & Markdown Overflow Guard (Ponytail Surgical Fix) === */
+.md,
+.markdown {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.md pre,
+.markdown pre {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  box-sizing: border-box;
+}
+
+.md code,
+.markdown code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.md table,
+.markdown table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* === Slim Scrollbars for Side Panel & Agent Strip (Awesome Design MD) === */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}

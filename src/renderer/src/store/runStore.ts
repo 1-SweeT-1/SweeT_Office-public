@@ -113,7 +113,8 @@ export const useRunStore = create<RunState>()(
         isRunning: run?.status === 'running',
         activeStep: null,
         activeTurn: null,
-      });
+        lastError: undefined,
+      } as any);
     },
 
     followUp: async (runId, prompt) => {

@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   Send,
   Paperclip,
-  Sparkles,
   Brain,
   X,
   AlertCircle,
@@ -81,7 +80,7 @@ const MODES: Array<{
 ];
 
 const OfficePage: React.FC = () => {
-  const { activeCompany, agents, lang, settings, updateSettings, setActivePage, loadState } = useAppStore();
+  const { activeCompany, agents, providers, lang, settings, updateSettings, saveAgent, setActivePage } = useAppStore();
   const { activeRun, isRunning, pendingApprovals, runHistory, startRun: startRunFn, followUp, selectRun, cancelRun, retryStep, loadRuns } = useRunStore();
   const storeError = useRunStore((s) => (s as { lastError?: string }).lastError);
   const [prompt, setPrompt] = useState('');
@@ -99,6 +98,9 @@ const OfficePage: React.FC = () => {
   const departmentId = undefined;
   const [attachedFiles, setAttachedFiles] = useState<Array<{ name: string; path: string }>>([]);
   const [runError, setRunError] = useState<string | null>(null);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [approvalMenuOpen, setApprovalMenuOpen] = useState(false);
   const [brainOpen, setBrainOpen] = useState(false);
   const [sidePanelOpen, setSidePanelOpen] = useState(true);
   const [splitPct, setSplitPct] = useState<number>(68);
@@ -108,10 +110,28 @@ const OfficePage: React.FC = () => {
   const [chatQuery, setChatQuery] = useState('');
   const [chatScope, setChatScope] = useState<'agent' | 'all'>('agent');
   const [hideFailedRuns, setHideFailedRuns] = useState(true);
-  const [fitMode, setFitMode] = useState<'fit' | 'fill'>('fit');
+  const [fitMode, setFitMode] = useState<'fit' | 'fill'>('fill');
+  const [elapsedSec, setElapsedSec] = useState(0);
+  useEffect(() => {
+    if (!isRunning) {
+      setElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isRunning, activeRun?.id]);
+  const formatElapsed = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
   const splitContainerRef = React.useRef<HTMLDivElement | null>(null);
   const chatThreadRef = React.useRef<HTMLDivElement | null>(null);
   const chatEndRef = React.useRef<HTMLDivElement | null>(null);
+  const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
 
   const handleResizePointerDown = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -161,15 +181,14 @@ const OfficePage: React.FC = () => {
     return translations[key]?.[isAr ? 'ar' : 'en'] || key;
   };
 
-  const companyName = activeCompany
-    ? typeof activeCompany.name === 'string'
-      ? activeCompany.name
-      : (activeCompany.name as { ar?: string; en?: string })?.[lang] ||
-        (activeCompany.name as { ar?: string; en?: string })?.ar ||
-        ''
-    : '';
 
   const [lastSubmittedPrompt, setLastSubmittedPrompt] = useState<string>('');
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = prompt.trim() ? `${Math.min(160, Math.max(54, el.scrollHeight))}px` : '54px';
+  }, [prompt]);
 
   const totalChatTurns = (activeRun?.steps || []).reduce((n, s) => n + (s.turns?.length || 0), 0);
   const lastTurnLen = activeRun?.steps?.slice(-1)[0]?.turns?.slice(-1)[0]?.content?.length || 0;
@@ -188,7 +207,10 @@ const OfficePage: React.FC = () => {
     setLastSubmittedPrompt(promptText);
     setRunError(null);
 
-    if (activeRun && !isRunning && mode === 'chat' && (activeRun.steps?.length || 0) > 0) {
+    const activePrimaryAgentId = activeRun?.steps?.[0]?.agentId;
+    const sameChatAgent = !selectedAgentId || (Boolean(activePrimaryAgentId) && activePrimaryAgentId === selectedAgentId);
+    const hasCompletedStep = Boolean(activeRun?.steps?.some((s) => s.status === 'completed'));
+    if (activeRun && !isRunning && mode === 'chat' && activeRun.status !== 'failed' && hasCompletedStep && sameChatAgent) {
       setPrompt('');
       const ok = await followUp(activeRun.id, promptText);
       if (!ok) {
@@ -250,7 +272,7 @@ const OfficePage: React.FC = () => {
         (r.steps?.some((s) => s.agentId === agentId) ?? false)
     );
     if (chatMatch) return chatMatch;
-    return runHistory.find((r) => r.steps?.some((s) => s.agentId === agentId)) || null;
+    return runHistory.find((r) => r.mode === 'chat' && r.steps?.[0]?.agentId === agentId) || null;
   };
 
   const handleSelectAgent = (id: string, openSide = true) => {
@@ -258,7 +280,7 @@ const OfficePage: React.FC = () => {
     setMode('chat');
     setChatsOpen(false);
     if (openSide) setSidePanelOpen(true);
-    if (!isRunning) {
+    if (!isRunning && activeRun) {
       const match = findLatestAgentRun(id);
       selectRun(match);
     }
@@ -311,17 +333,6 @@ const OfficePage: React.FC = () => {
     setAttachedFiles(prev => prev.filter(f => f.path !== filePath));
   };
 
-  const handleAutoAssignModels = async () => {
-    if (!activeCompany?.id) return;
-    try {
-      const result = await window.api.autoAssignModels(activeCompany.id);
-      if (result.ok) {
-        await loadState();
-      }
-    } catch (e) {
-      console.error('Failed to auto-assign models:', e);
-    }
-  };
 
   const getAgentLatestAssistantSpeech = (agentId: string): { full: string; snippet: string; model?: string } => {
     const steps = (activeRun?.steps || []).filter((s) => s.agentId === agentId);
@@ -342,7 +353,7 @@ const OfficePage: React.FC = () => {
       ? activeRun?.steps?.find((s) => s.agentId === a.id && s.status === 'running')
       : undefined;
     const awaiting = Boolean(
-      activeRun?.steps?.some((s) => s.agentId === a.id && (s.status === 'awaiting' || (s as any).awaitingApproval))
+      pendingApprovals.some((p) => (p as any).agentId === a.id)
     );
     const { snippet, model } = getAgentLatestAssistantSpeech(a.id);
     const lastTurnText = runningStep?.turns?.[runningStep.turns.length - 1]?.content || '';
@@ -406,7 +417,7 @@ const OfficePage: React.FC = () => {
           display: 'grid',
           gridTemplateColumns: sidePanelOpen
             ? hasDraggedSplit
-              ? `minmax(0, 1fr) 8px clamp(290px, ${100 - splitPct}%, 520px)`
+              ? `minmax(0, 1fr) 8px clamp(290px, ${100 - splitPct}%, 680px)`
               : 'minmax(0, 1fr) 8px clamp(290px, 32%, 440px)'
             : '1fr',
           gap: 0,
@@ -417,9 +428,8 @@ const OfficePage: React.FC = () => {
       <div style={{ display: 'grid', gridTemplateRows: 'auto minmax(0, 1fr) auto', gap: 6, height: '100%', minHeight: 0, minWidth: 0 }}>
         <div className="row between wrap" style={{ gap: 6, minHeight: 32 }}>
           <div className="row" style={{ gap: 8 }}>
-            <h1 style={{ margin: 0, fontSize: 16 }}>{isAr ? 'مكتب العمل الذكي' : 'SweeT Office'}</h1>
-            {companyName && <span className="badge info">{companyName}</span>}
-            <span className="small muted" style={{ fontSize: 11 }}>
+            <h1 style={{ margin: 0, fontSize: 15.5 }}>{isAr ? 'مكتب العمل الذكي' : 'SweeT Office'}</h1>
+            <span className="badge" style={{ fontSize: 10.5, padding: '1px 7px' }}>
               {agents.length} {isAr ? 'وكلاء' : 'agents'}
             </span>
           </div>
@@ -479,8 +489,8 @@ const OfficePage: React.FC = () => {
               mode={mode}
               agents={threeAgents}
               selectedAgentId={activeAgentId}
-              activePrompt={activeRun?.prompt || prompt || ''}
-              totalTokens={activeRunTokens}
+              activePrompt={isRunning ? (activeRun?.prompt || lastSubmittedPrompt || '') : ''}
+              totalTokens={isRunning ? activeRunTokens : 0}
               onSelectAgent={(id) => handleSelectAgent(id, true)}
             />
           </React.Suspense>
@@ -536,21 +546,43 @@ const OfficePage: React.FC = () => {
           >
             <div className="row between" style={{ fontSize: 10.5 }}>
               <span className="muted">{isAr ? 'النموذج والتوكنز' : 'Model & Tokens'}</span>
-              <span className="muted">{isRunning ? t('brainLive') : t('brainIdle')}</span>
+              <span className="muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {isRunning ? `${t('brainLive')} · ${formatElapsed(elapsedSec)}` : t('brainIdle')}
+              </span>
             </div>
-            <div
-              className="ltr"
-              style={{
-                fontSize: 11.5,
-                fontWeight: 600,
-                fontVariantNumeric: 'tabular-nums',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {`${isAr ? 'النموذج:' : 'Model:'} ${focusedSpeech.model || 'auto'} · ${isAr ? 'التوكنز:' : 'Tokens:'} ${activeRunTokens.toLocaleString()}`}
-            </div>
+            {(() => {
+              const rawModel =
+                focusedSpeech.model ||
+                focusedLiveAgent?.actualModel ||
+                agents.find((a) => a.id === focusedLiveAgent?.id)?.model ||
+                'auto';
+              const displayModel = typeof rawModel === 'string' && rawModel.includes('/')
+                ? rawModel.split('/').pop() || rawModel
+                : rawModel;
+              return (
+                <div
+                  dir={isAr ? 'rtl' : 'ltr'}
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 600,
+                    fontVariantNumeric: 'tabular-nums',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    display: 'flex',
+                    gap: 6,
+                    alignItems: 'center',
+                  }}
+                >
+                  <span>{isAr ? 'النموذج:' : 'Model:'}</span>
+                  <span dir="ltr" title={String(rawModel)} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {displayModel}
+                  </span>
+                  <span>·</span>
+                  <span>{`${isAr ? 'التوكنز:' : 'Tokens:'} ${activeRunTokens.toLocaleString()}`}</span>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="card" style={{ padding: '7px 10px', display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -609,53 +641,82 @@ const OfficePage: React.FC = () => {
           overflow: 'hidden',
         }}
       >
-        {/* Top Compact Controls Bar */}
-        <div style={{ padding: '6px 8px', borderBottom: '1px solid var(--border)', display: 'grid', gap: 5, minWidth: 0 }}>
-          <div className="row between" style={{ gap: 4, flexWrap: 'wrap', minHeight: 28, minWidth: 0 }}>
-            <div
-              className="row"
-              role="group"
-              aria-label={isAr ? 'وضع التنفيذ' : 'Run Mode'}
-              style={{
-                gap: 2,
-                padding: 2,
-                borderRadius: 8,
-                background: 'var(--surface-2, rgba(255,255,255,0.03))',
-                border: '1px solid var(--border)',
-                flexWrap: 'wrap',
-                maxWidth: '100%',
-                minWidth: 0,
-              }}
-            >
-              {MODES.map((m) => {
-                const shortLabel = isAr
-                  ? ({ company: 'شركة', council: 'مجلس', chain: 'تسليم', chat: 'مباشر' }[m.id] || m.ar)
-                  : ({ company: 'Team', council: 'Council', chain: 'Chain', chat: 'Chat' }[m.id] || m.en);
+        {/* Top Compact Controls Bar (Sleek 1-row header + Agent strip) */}
+        <div style={{ padding: '7px 10px', borderBottom: '1px solid var(--border)', display: 'grid', gap: 6, minWidth: 0 }}>
+          <div className="row between" style={{ gap: 6, minHeight: 28, minWidth: 0 }}>
+            <div style={{ position: 'relative', display: 'inline-flex' }}>
+              {(() => {
+                const curMode = MODES.find((m) => m.id === mode) || MODES[MODES.length - 1];
+                const curShort = isAr
+                  ? ({ company: 'شركة', council: 'مجلس', chain: 'تسليم', chat: 'مباشر' }[curMode.id] || curMode.ar)
+                  : ({ company: 'Team', council: 'Council', chain: 'Chain', chat: 'Chat' }[curMode.id] || curMode.en);
                 return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className={`chip ${mode === m.id ? 'active' : ''}`}
-                    aria-pressed={mode === m.id}
-                    aria-label={isAr ? m.ar : m.en}
-                    onClick={() => setMode(m.id)}
-                    title={isAr ? `${m.ar}: ${m.flowAr}` : `${m.en}: ${m.flowEn}`}
-                    style={{
-                      padding: '2px 5px',
-                      fontSize: 10.5,
-                      border: 'none',
-                      borderRadius: 6,
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {m.icon}
-                    <span>{shortLabel}</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="btn ghost sm"
+                      aria-label={isAr ? 'وضع التنفيذ' : 'Run Mode'}
+                      aria-expanded={modeMenuOpen}
+                      onClick={() => {
+                        setModeMenuOpen((v) => !v);
+                        setApprovalMenuOpen(false);
+                        setModelPickerOpen(false);
+                      }}
+                      style={{
+                        padding: '4px 9px',
+                        fontSize: 11.5,
+                        border: '1px solid var(--border)',
+                        background: 'var(--surface-2, rgba(255,255,255,0.03))',
+                        borderRadius: 8,
+                        gap: 5,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {curMode.icon}
+                      <span>{curShort} ▾</span>
+                    </button>
+                    {modeMenuOpen && (
+                      <div
+                        role="menu"
+                        style={{
+                          position: 'absolute',
+                          top: 'calc(100% + 5px)',
+                          insetInlineStart: 0,
+                          zIndex: 60,
+                          minWidth: 190,
+                          background: 'var(--surface)',
+                          border: '1px solid var(--border)',
+                          borderRadius: 10,
+                          padding: 5,
+                          boxShadow: '0 10px 28px rgba(0,0,0,0.45)',
+                          display: 'grid',
+                          gap: 3,
+                        }}
+                      >
+                        {MODES.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            className={`btn ghost sm ${mode === m.id ? 'active' : ''}`}
+                            aria-pressed={mode === m.id}
+                            onClick={() => {
+                              setMode(m.id);
+                              setModeMenuOpen(false);
+                            }}
+                            style={{ justifyContent: 'flex-start', padding: '5px 8px', fontSize: 11.5, gap: 6 }}
+                          >
+                            {m.icon}
+                            <span>{isAr ? m.ar : m.en}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
                 );
-              })}
+              })()}
             </div>
 
-            <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+            <div className="row" style={{ gap: 5, flexShrink: 0 }}>
               <button
                 type="button"
                 className="btn ghost sm"
@@ -665,7 +726,7 @@ const OfficePage: React.FC = () => {
                   setChatsOpen(false);
                 }}
                 title={isAr ? 'محادثة جديدة' : 'New chat'}
-                style={{ padding: '4px 8px', fontSize: 11.5 }}
+                style={{ padding: '4px 9px', fontSize: 11.5, borderRadius: 8 }}
               >
                 <Plus size={13} />
                 <span>{isAr ? 'جديد' : 'New'}</span>
@@ -677,8 +738,9 @@ const OfficePage: React.FC = () => {
                 onClick={() => setChatsOpen((v) => !v)}
                 title={t('recent_runs')}
                 style={{
-                  padding: '4px 8px',
+                  padding: '4px 9px',
                   fontSize: 11.5,
+                  borderRadius: 8,
                   border: chatsOpen ? '1px solid var(--accent)' : '1px solid var(--border)',
                 }}
               >
@@ -706,6 +768,7 @@ const OfficePage: React.FC = () => {
                     className={`chip ${isSelected ? 'active' : ''}`}
                     aria-pressed={isSelected}
                     onClick={() => handleSelectAgent(agent.id, false)}
+                    ref={isSelected ? (el) => { el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } : undefined}
                     style={{
                       padding: '3px 8px',
                       fontSize: 11.5,
@@ -854,7 +917,7 @@ const OfficePage: React.FC = () => {
                       <div style={{ minWidth: 0, display: 'grid', gap: 2 }}>
                         <div className="row" style={{ gap: 6, minWidth: 0 }}>
                           <span style={{ fontSize: 12.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {getRunTitle(run)}
+                            {(() => { const t = getRunTitle(run); const m = t.match(/عن:\s*(.+)$/); return m ? m[1].trim() : t; })()}
                           </span>
                           <span className="role" style={{ fontSize: 10 }}>{translateStatus(run.status, lang)}</span>
                         </div>
@@ -932,20 +995,122 @@ const OfficePage: React.FC = () => {
           )}
 
           {(!activeRun || (!isRunning && (activeRun.steps?.length || 0) === 0)) ? (
-            <div style={{ textAlign: 'center', padding: '14px 8px', display: 'grid', gap: 8 }}>
-              <div style={{ fontSize: 14, fontWeight: 650 }}>{t('heroTitle')}</div>
+            <div style={{ textAlign: 'center', padding: '18px 10px', display: 'grid', gap: 10, alignContent: 'center', minHeight: '100%' }}>
+              {(() => {
+                const curAg = agents.find((a) => a.id === activeAgentId);
+                if (!curAg) return null;
+                const agName = getAgentName(curAg.id);
+                const shortM = String(curAg.model || 'auto').split('/').pop() || 'auto';
+                return (
+                  <div style={{ display: 'grid', gap: 6, justifyItems: 'center', marginBottom: 2 }}>
+                    <div
+                      style={{
+                        width: 40,
+                        height: 40,
+                        borderRadius: 12,
+                        background: (curAg as any).color || 'var(--accent)',
+                        display: 'grid',
+                        placeItems: 'center',
+                        fontWeight: 700,
+                        fontSize: 16,
+                        color: '#fff',
+                        boxShadow: '0 6px 18px rgba(0,0,0,0.35)',
+                      }}
+                    >
+                      {agName.slice(0, 1).toUpperCase()}
+                    </div>
+                    <div style={{ fontSize: 14.5, fontWeight: 700 }}>{agName}</div>
+                    <span className="badge ltr" style={{ fontSize: 10.5, padding: '2px 8px', opacity: 0.85 }}>
+                      {shortM}
+                    </span>
+                  </div>
+                );
+              })()}
               <p className="small muted" style={{ margin: 0, fontSize: 12 }}>{t('heroSub')}</p>
+              {(() => {
+                const rolePrompts: Record<string, Array<{ label: string; text: string }>> = {
+                  designer: isAr
+                    ? [
+                        { label: '🎬 فيديو أفقي 16:9', text: 'استخدم goharyai-core لإنشاء فيديو موشن 12ث أفقي (اكتب work/motion/scenes.js بمحتوى حقيقي ثم شغّل scripts/build_video.js بالوسائط work/motion 12 landscape) عن: ' },
+                        { label: '📱 ريلز عمودي 9:16', text: 'استخدم goharyai-core لإنشاء فيديو ريلز 12ث عمودي (اكتب work/motion/scenes.js بمحتوى حقيقي ثم شغّل scripts/build_video.js بالوسائط work/motion 12 vertical) عن: ' },
+                        { label: '🖼️ غلاف احترافي', text: 'صمّم غلاف احترافي (16:9) باستخدام مهارة goharyai-covers واحفظه في work/cover.png عن: ' },
+                        { label: '✨ مراجعة تصميم', text: 'راجع التصميم التالي واقترح تحسينات واضحة للواجهة والألوان والخطوط: ' },
+                      ]
+                    : [
+                        { label: '🎬 16:9 Motion Video', text: 'Use goharyai-core for a 12s 16:9 motion video (copy templates/motion-rtl.html to work/motion/compose.html, write real content in work/motion/scenes.js, then run scripts/build_video.js) about: ' },
+                        { label: '📱 9:16 Vertical Reel', text: 'Use goharyai-core for a 12s 9:16 vertical reel (copy templates/motion-reel-9x16.html to work/motion/compose.html, write real content in work/motion/scenes.js, then run scripts/build_video.js with 9:16) about: ' },
+                        { label: '🖼️ Cover Design', text: 'Design a 16:9 cover image using goharyai-covers and save to work/cover.png for: ' },
+                      ],
+                  engineer: isAr
+                    ? [
+                        { label: '🔍 مراجعة كود', text: 'راجع الملفات التالية وحدد الأخطاء المحتملة وأفضل تعديل جراحي: ' },
+                        { label: '🛠️ إصلاح مشكلة', text: 'شخّص الخطأ التالي وحدد سببه الجذري وأصغر تعديل لحله: ' },
+                      ]
+                    : [
+                        { label: '🔍 Code Review', text: 'Review these files and flag bugs with minimal surgical fixes: ' },
+                        { label: '🛠️ Debug Issue', text: 'Diagnose the root cause and propose the smallest fix for: ' },
+                      ],
+                  researcher: isAr
+                    ? [
+                        { label: '🌐 بحث سريع', text: 'ابحث عن أحدث المعلومات والمصادر الموثوقة حول: ' },
+                        { label: '⚖️ مقارنة خيارات', text: 'اعمل مقارنة عملية مختصرة (مميزات، عيوب، وتوصية) بين: ' },
+                      ]
+                    : [
+                        { label: '🌐 Quick Research', text: 'Research the latest verified facts and sources about: ' },
+                        { label: '⚖️ Compare Options', text: 'Make a concise practical comparison with a clear recommendation for: ' },
+                      ],
+                  writer: isAr
+                    ? [
+                        { label: '✍️ سكريبت فيديو', text: 'اكتب سكريبت فيديو قصير وجذاب (60 كلمة، بالعامية المصرية) عن: ' },
+                        { label: '📣 بوست سوشيال', text: 'اكتب منشور احترافي مختصر وجاهز للنشر عن: ' },
+                      ]
+                    : [
+                        { label: '✍️ Video Script', text: 'Write a punchy 60-word short video script about: ' },
+                        { label: '📣 Social Post', text: 'Write a concise ready-to-publish post about: ' },
+                      ],
+                };
+                const items = rolePrompts[activeAgentId || ''] || (isAr
+                  ? [
+                      { label: '📋 خطة تنفيذ', text: 'قسّم المهمة دي لخطوات عملية واضحة وابدأ التنفيذ: ' },
+                      { label: '🎬 إنتاج فيديو', text: 'اعمل فيديو قصير موشن جرافيك عن: ' },
+                      { label: '🔎 بحث وتحليل', text: 'ابحث ولخّص أهم النقاط العملية عن: ' },
+                    ]
+                  : [
+                      { label: '📋 Action Plan', text: 'Break this task into clear steps and execute: ' },
+                      { label: '🔎 Research & Brief', text: 'Research and summarize key insights on: ' },
+                    ]);
+                return (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 6, marginTop: 2 }}>
+                    {items.map((qp) => (
+                      <button
+                        key={qp.label}
+                        type="button"
+                        className="btn ghost sm"
+                        onClick={() => setPrompt(qp.text)}
+                        style={{
+                          fontSize: 11,
+                          padding: '4px 9px',
+                          borderRadius: 999,
+                          border: '1px solid var(--border)',
+                          background: 'var(--surface)',
+                        }}
+                      >
+                        {qp.label}
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
               {runHistory.filter((r) => {
-                const valid = !(r.status === 'failed' && (!r.steps || r.steps.length === 0));
-                if (!valid) return false;
-                return activeAgentId ? r.steps?.some((s) => s.agentId === activeAgentId) || false : true;
+                if (r.status !== 'completed') return false;
+                return activeAgentId ? (!r.steps?.length || r.steps.some((s) => s.agentId === activeAgentId)) : true;
               }).length > 0 && (
-                <div style={{ display: 'grid', gap: 6, marginTop: 4, textAlign: 'start', minWidth: 0 }}>
-                  <span className="small muted" style={{ fontSize: 11.5 }}>{isAr ? 'استكمال محادثة سابقة:' : 'Resume a recent chat:'}</span>
+                <div style={{ display: 'grid', gap: 6, marginTop: 8, textAlign: 'start', minWidth: 0 }}>
+                  <span className="small muted" style={{ fontSize: 11.5 }}>{isAr ? 'استكمال محادثة مكتملة:' : 'Resume a completed chat:'}</span>
                   <div style={{ display: 'grid', gap: 5, minWidth: 0 }}>
                     {runHistory
-                      .filter((r) => !(r.status === 'failed' && (!r.steps || r.steps.length === 0)))
-                      .slice(0, 5)
+                      .filter((r) => r.status === 'completed' && (activeAgentId ? (!r.steps?.length || r.steps.some((s) => s.agentId === activeAgentId)) : true))
+                      .slice(0, 3)
                       .map((run) => (
                       <button
                         key={run.id}
@@ -983,10 +1148,10 @@ const OfficePage: React.FC = () => {
                             minWidth: 0,
                           }}
                         >
-                          {getRunTitle(run)}
+                          {getRunTitle(run)}<span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0,0,0,0)' }}>{run.id}</span>
                         </span>
-                        <span className="ltr muted" style={{ fontSize: 10, fontVariantNumeric: 'slashed-zero tabular-nums' }}>
-                          {run.id.slice(0, 8)}
+                        <span className="muted" style={{ fontSize: 10.5, maxWidth: 88, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {run.steps?.[0]?.agentId ? getAgentName(run.steps[0].agentId) : ''}
                         </span>
                         <span
                           className={`badge ${run.status === 'completed' ? 'ok' : run.status === 'failed' ? 'fail' : 'warn'}`}
@@ -1010,7 +1175,7 @@ const OfficePage: React.FC = () => {
                 );
                 return (
                   <>
-                    {!hasVisibleUserTurn && activeRun.prompt?.trim() && (
+                    {!hasVisibleUserTurn && (activeRun.prompt?.trim() || lastSubmittedPrompt.trim()) && (
                       <div
                         style={{
                           justifySelf: isAr ? 'start' : 'end',
@@ -1029,7 +1194,7 @@ const OfficePage: React.FC = () => {
                         }}
                       >
                         <div className="md">
-                          <MarkdownView content={activeRun.prompt} />
+                          <MarkdownView content={activeRun.prompt || lastSubmittedPrompt} />
                         </div>
                         {activeRun.createdAt && (
                           <div className="row" style={{ justifyContent: 'flex-end', fontSize: 11, opacity: 0.72, fontVariantNumeric: 'tabular-nums' }}>
@@ -1060,8 +1225,15 @@ const OfficePage: React.FC = () => {
                       });
                       const activeTool = (step as any).activeTool as string | undefined;
                       const lastTurn = turns[turns.length - 1];
+                      const effectiveStepStatus =
+                        !isRunning && step.status === 'running'
+                          ? activeRun.status === 'failed' || activeRun.status === 'cancelled'
+                            ? activeRun.status
+                            : 'completed'
+                          : step.status;
                       const showWorking =
-                        step.status === 'running' &&
+                        isRunning &&
+                        effectiveStepStatus === 'running' &&
                         (turns.length === 0 || lastTurn?.role === 'user' || Boolean(activeTool));
                       const agentObj = agents.find((a) => a.id === step.agentId) as any;
                       const agentColor = agentObj?.color || 'var(--primary)';
@@ -1124,11 +1296,23 @@ const OfficePage: React.FC = () => {
                                   <MarkdownView content={turn.content} />
                                 </div>
                                 {!isUser && (() => {
-                                  const rawFiles: Array<{ path: string; size?: number }> = Array.isArray((step as any).verifiedFiles) && (step as any).verifiedFiles.length > 0
+                                  const detectedMedia = Array.from(
+                                    new Set(
+                                      (turn.content.match(/work[\/][\w\-./\\]+\.(?:mp4|webm|png|jpg|jpeg)/gi) || []).map((p) =>
+                                        p.replace(/\\/g, '/')
+                                      )
+                                    )
+                                  ).map((p) => ({ path: p }));
+                                  const baseFiles: Array<{ path: string; size?: number }> = Array.isArray((step as any).verifiedFiles) && (step as any).verifiedFiles.length > 0
                                     ? (step as any).verifiedFiles
                                     : Array.isArray((step as any).createdFiles)
                                       ? (step as any).createdFiles.map((p: string) => ({ path: p }))
                                       : [];
+                                  const mergedPaths = new Set(baseFiles.map((f) => f.path.replace(/\\/g, '/')));
+                                  const rawFiles: Array<{ path: string; size?: number }> = [
+                                    ...baseFiles,
+                                    ...detectedMedia.filter((f) => !mergedPaths.has(f.path)),
+                                  ];
                                   if (rawFiles.length === 0) return null;
                                   const shown = rawFiles.slice(0, 6);
                                   return (
@@ -1212,10 +1396,15 @@ const OfficePage: React.FC = () => {
                                       </time>
                                     )}
                                     {!isUser && (
-                                      <span style={{ whiteSpace: 'nowrap' }}>
-                                        {step.status === 'awaiting'
+                                      <span style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                        {effectiveStepStatus === 'running' && (
+                                          <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
+                                        )}
+                                        {effectiveStepStatus === 'awaiting'
                                           ? (isAr ? 'بانتظار موافقتك' : 'Waiting for your approval')
-                                          : translateStatus(step.status, lang)}
+                                          : effectiveStepStatus === 'running'
+                                            ? `${translateStatus('running', lang)} · ${formatElapsed(elapsedSec)}`
+                                            : translateStatus(effectiveStepStatus, lang)}
                                       </span>
                                     )}
                                   </span>
@@ -1309,159 +1498,301 @@ const OfficePage: React.FC = () => {
           <div ref={chatEndRef} />
         </div>
 
-        {/* Bottom Pinned Composer */}
-        <div className="composer" style={{ border: 'none', borderTop: '1px solid var(--border)', borderRadius: 0, padding: '7px 10px' }}>
-          {activeRun && !isRunning && mode === 'chat' && (activeRun.steps?.length || 0) > 0 && (
-            <div
-              className="small muted"
-              style={{ marginBottom: 4, fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-            >
-              {isAr ? `متابعة: ${getRunTitle(activeRun)}` : `Continuing: ${getRunTitle(activeRun)}`}
-            </div>
-          )}
-          <textarea
-            className="input"
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={t('prompt')}
-            rows={1}
-            style={{ minHeight: 34, padding: '6px 9px', fontSize: 12.5 }}
-          />
-
-          {attachedFiles.length > 0 && (
-            <div className="attach-chips" style={{ marginTop: 6 }}>
-              {attachedFiles.map((file) => (
-                <div key={file.path} className="attach-chip">
-                  <span className="truncate">{file.name}</span>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveAttachment(file.path)}
-                    aria-label="Remove attachment"
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="composer-bar" style={{ marginTop: 5, gap: 4, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn ghost icon sm"
-              onClick={handlePickAttachments}
-              title={t('attach')}
-            >
-              <Paperclip size={15} />
-            </button>
-
-            <button
-              type="button"
-              className="btn ghost icon sm"
-              onClick={handleAutoAssignModels}
-              title={t('auto_assign')}
-            >
-              <Sparkles size={15} />
-            </button>
-
-            <div
-              className="row"
-              role="group"
-              aria-label={isAr ? 'وضع الموافقات' : 'Approval mode'}
-              style={{
-                gap: 2,
-                padding: 2,
-                borderRadius: 8,
-                border: '1px solid var(--border)',
-                background: 'var(--surface-2, var(--surface))',
-              }}
-            >
-              {(
-                [
-                  { id: 'strict', ar: 'حذر', en: 'Strict', tipAr: 'يسأل على كل كتابة وسكربت', tipEn: 'Ask on every write & script' },
-                  { id: 'balanced', ar: 'ذكي', en: 'Smart', tipAr: 'تلقائي للمهارات الموثقة والاختبارات الآمنة', tipEn: 'Auto for trusted skills & safe tests' },
-                  { id: 'autopilot', ar: 'تلقائي', en: 'Auto', tipAr: 'تلقائي داخل مساحة العمل بدون إزعاج', tipEn: 'Autopilot inside workspace' },
-                ] as const
-              ).map((preset) => {
-                const currentMode = String((settings as any)?.approvalMode || 'balanced').toLowerCase();
-                const active = currentMode === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`btn sm ${active ? 'primary' : 'ghost'}`}
-                    style={{
-                      padding: '2px 7px',
-                      fontSize: 10.5,
-                      lineHeight: 1.3,
-                      borderRadius: 6,
-                      whiteSpace: 'nowrap',
-                    }}
-                    title={isAr ? preset.tipAr : preset.tipEn}
-                    onClick={() => updateSettings({ approvalMode: preset.id } as any)}
-                  >
-                    {isAr ? preset.ar : preset.en}
-                  </button>
-                );
-              })}
-            </div>
-
-            {(() => {
-              const curAg = agents.find((a) => a.id === activeAgentId);
-              if (!curAg) return null;
-              const curModel = String(curAg.model || 'auto');
-              const isWeakAuto = curAg.providerId === 'freellmapi' && curModel === 'auto';
-              return (
-                <span
-                  title={
-                    isWeakAuto
-                      ? isAr
-                        ? 'تحذير: هذا الموظف يستخدم FreeLLMAPI: auto (غير مستقر للأدوات). غيّره من صفحة الموديلات.'
-                        : 'Warning: Agent uses FreeLLMAPI: auto (unreliable tool calling). Switch in Models.'
-                      : `${getAgentName(curAg.id)} • ${curAg.providerId || 'default'}/${curModel}`
-                  }
-                  style={{
-                    fontSize: 10.5,
-                    padding: '2px 7px',
-                    borderRadius: 6,
-                    border: `1px solid ${isWeakAuto ? 'rgba(245,158,11,0.55)' : 'var(--border)'}`,
-                    background: isWeakAuto ? 'rgba(245,158,11,0.12)' : 'var(--surface-2, var(--surface))',
-                    color: isWeakAuto ? '#f59e0b' : 'var(--text-muted)',
-                    maxWidth: 210,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {isWeakAuto ? '⚠ ' : ''}{getAgentName(curAg.id)} · {curModel}
-                </span>
-              );
-            })()}
-
-            <div className="grow" />
-
-            {isRunning && activeRun?.id && (
-              <button
-                type="button"
-                className="btn danger sm"
-                style={{ padding: '4px 8px', fontSize: 11 }}
-                onClick={() => cancelRun(activeRun.id)}
+        {/* Bottom Pinned Composer (Clean Elevated Card) */}
+        <div
+          className="composer"
+          style={{
+            border: 'none',
+            borderTop: '1px solid var(--border)',
+            borderRadius: 0,
+            boxShadow: 'none',
+            padding: '10px',
+            background: 'transparent',
+          }}
+        >
+          {activeRun && !isRunning && mode === 'chat' && activeRun.status !== 'failed' && activeRun.steps?.some((s) => s.status === 'completed') && (() => {
+            const rawTitle = getRunTitle(activeRun);
+            const isRawId = !rawTitle || rawTitle === activeRun.id || rawTitle === activeRun.id.slice(0, 8);
+            const safeLabel = isRawId
+              ? (getAgentName(activeRun.steps?.[0]?.agentId || activeAgentId) || (isAr ? 'المحادثة الحالية' : 'Current chat'))
+              : rawTitle;
+            return (
+              <div
+                className="small muted"
+                style={{ marginBottom: 6, fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
               >
-                <span>{isAr ? 'إيقاف' : 'Cancel'}</span>
-              </button>
+                {isAr ? `متابعة: ${safeLabel}` : `Continuing: ${safeLabel}`}
+              </div>
+            );
+          })()}
+
+          <div
+            style={{
+              background: 'var(--surface-2, rgba(255,255,255,0.035))',
+              border: '1px solid var(--border-strong, var(--border))',
+              borderRadius: 12,
+              padding: '8px 10px 7px',
+              display: 'grid',
+              gap: 7,
+            }}
+          >
+            <textarea
+              ref={textareaRef}
+              className="input"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={t('prompt')}
+              rows={2}
+              style={{
+                minHeight: 54,
+                maxHeight: 160,
+                padding: 0,
+                fontSize: 13,
+                lineHeight: 1.5,
+                border: 'none',
+                background: 'transparent',
+                boxShadow: 'none',
+                resize: 'none',
+                outline: 'none',
+                overflowY: 'auto',
+              }}
+            />
+
+            {attachedFiles.length > 0 && (
+              <div className="attach-chips" style={{ marginTop: 0 }}>
+                {attachedFiles.map((file) => (
+                  <div key={file.path} className="attach-chip">
+                    <span className="truncate">{file.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveAttachment(file.path)}
+                      aria-label="Remove attachment"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
             )}
 
-            <button
-              type="button"
-              className="btn primary sm"
-              style={{ padding: '4px 8px', fontSize: 11 }}
-              onClick={() => handleSubmit()}
-              disabled={isRunning || !prompt.trim()}
-            >
-              <Send size={13} />
-              <span>{t('start_run')}</span>
-            </button>
+            <div className="composer-bar" style={{ marginTop: 0, gap: 5, alignItems: 'center', flexWrap: 'nowrap' }}>
+              <button
+                type="button"
+                className="btn ghost icon sm"
+                onClick={handlePickAttachments}
+                title={t('attach')}
+                style={{ flexShrink: 0, width: 28, height: 28, borderRadius: 8 }}
+              >
+                <Paperclip size={14} />
+              </button>
+
+              {(() => {
+                const presets = [
+                  { id: 'strict', ar: 'حذر', en: 'Strict', tipAr: 'يسأل على كل كتابة وسكربت', tipEn: 'Ask on every write & script', color: '#f59e0b', bg: 'rgba(245,158,11,0.14)', border: 'rgba(245,158,11,0.45)' },
+                  { id: 'balanced', ar: 'ذكي', en: 'Smart', tipAr: 'تلقائي للمهارات الموثقة والاختبارات الآمنة', tipEn: 'Auto for trusted skills & safe tests', color: '#a5b4fc', bg: 'rgba(94,106,210,0.18)', border: 'rgba(94,106,210,0.45)' },
+                  { id: 'autopilot', ar: 'تلقائي', en: 'Auto', tipAr: 'تلقائي داخل مساحة العمل بدون إزعاج', tipEn: 'Autopilot inside workspace', color: '#34d399', bg: 'rgba(16,185,129,0.15)', border: 'rgba(16,185,129,0.45)' },
+                ] as const;
+                const currentMode = String((settings as any)?.approvalMode || 'balanced').toLowerCase();
+                const cur = presets.find((p) => p.id === currentMode) || presets[1];
+                return (
+                  <div style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      aria-label={isAr ? 'وضع الموافقات' : 'Approval mode'}
+                      aria-expanded={approvalMenuOpen}
+                      title={isAr ? cur.tipAr : cur.tipEn}
+                      onClick={() => {
+                        setApprovalMenuOpen((v) => !v);
+                        setModelPickerOpen(false);
+                        setModeMenuOpen(false);
+                      }}
+                      style={{
+                        padding: '3px 8px',
+                        fontSize: 11,
+                        borderRadius: 8,
+                        background: cur.bg,
+                        border: `1px solid ${cur.border}`,
+                        color: cur.color,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {isAr ? cur.ar : cur.en} ▾
+                    </button>
+                    {approvalMenuOpen && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          bottom: 'calc(100% + 6px)',
+                          insetInlineStart: 0,
+                          zIndex: 60,
+                          minWidth: 185,
+                          background: 'var(--surface)',
+                          border: '1px solid var(--border)',
+                          borderRadius: 10,
+                          padding: 5,
+                          boxShadow: '0 10px 28px rgba(0,0,0,0.45)',
+                          display: 'grid',
+                          gap: 3,
+                        }}
+                      >
+                        {presets.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className={`btn ghost sm ${currentMode === p.id ? 'active' : ''}`}
+                            onClick={() => {
+                              updateSettings({ approvalMode: p.id } as any);
+                              setApprovalMenuOpen(false);
+                            }}
+                            style={{ justifyContent: 'space-between', padding: '5px 8px', fontSize: 11.5 }}
+                            title={isAr ? p.tipAr : p.tipEn}
+                          >
+                            <span style={{ color: currentMode === p.id ? p.color : undefined }}>{isAr ? p.ar : p.en}</span>
+                            {currentMode === p.id && <Check size={12} style={{ color: p.color }} />}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {(() => {
+                const curAg = agents.find((a) => a.id === activeAgentId);
+                if (!curAg) return null;
+                const curModel = String(curAg.model || 'auto');
+                const shortModelLabel = curModel.includes('/') ? curModel.split('/').pop() || curModel : curModel;
+                const isWeakAuto = curAg.providerId === 'freellmapi' && curModel === 'auto';
+                const modelOptions: Array<{ providerId: string; providerName: string; model: string }> = [];
+                for (const prov of (providers || [])) {
+                  const seen = new Set<string>();
+                  const list = [
+                    ...(Array.isArray((prov as any).availableModels) ? (prov as any).availableModels : []),
+                    ...(Array.isArray((prov as any).models) ? (prov as any).models : []),
+                    prov.defaultModel,
+                    (prov as any).cheapModel,
+                  ].filter((m): m is string => typeof m === 'string' && m.trim().length > 0);
+                  for (const m of list) {
+                    if (seen.has(m)) continue;
+                    seen.add(m);
+                    modelOptions.push({ providerId: prov.id, providerName: prov.name || prov.id, model: m });
+                  }
+                }
+                return (
+                  <div style={{ position: 'relative', display: 'inline-flex', minWidth: 0, flex: '1 1 auto' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModelPickerOpen((v) => !v);
+                        setApprovalMenuOpen(false);
+                        setModeMenuOpen(false);
+                      }}
+                      title={
+                        isWeakAuto
+                          ? isAr
+                            ? 'تحذير: FreeLLMAPI: auto غير مستقر للأدوات — اضغط لتبديل الموديل'
+                            : 'Warning: FreeLLMAPI: auto — click to switch model'
+                          : `${getAgentName(curAg.id)} · ${curModel}`
+                      }
+                      style={{
+                        fontSize: 11,
+                        padding: '3px 8px',
+                        borderRadius: 8,
+                        border: `1px solid ${isWeakAuto ? 'rgba(245,158,11,0.55)' : 'var(--border)'}`,
+                        background: isWeakAuto ? 'rgba(245,158,11,0.12)' : 'var(--surface)',
+                        color: isWeakAuto ? '#f59e0b' : 'var(--text-muted)',
+                        maxWidth: '100%',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        cursor: 'pointer',
+                        direction: 'ltr',
+                      }}
+                    >
+                      {isWeakAuto ? '⚠ ' : ''}{shortModelLabel} ▾
+                    </button>
+                    {modelPickerOpen && modelOptions.length > 0 && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          bottom: 'calc(100% + 6px)',
+                          insetInlineEnd: 0,
+                          zIndex: 60,
+                          minWidth: 240,
+                          maxWidth: 320,
+                          maxHeight: 220,
+                          overflowY: 'auto',
+                          background: 'var(--surface)',
+                          border: '1px solid var(--border)',
+                          borderRadius: 10,
+                          padding: 6,
+                          boxShadow: '0 10px 28px rgba(0,0,0,0.45)',
+                          display: 'grid',
+                          gap: 3,
+                        }}
+                      >
+                        <div className="small muted" style={{ fontSize: 10.5, padding: '2px 6px' }}>
+                          {isAr ? `تبديل موديل ${getAgentName(curAg.id)}:` : `Switch model for ${getAgentName(curAg.id)}:`}
+                        </div>
+                        {modelOptions.slice(0, 20).map((opt) => {
+                          const isCur = curAg.providerId === opt.providerId && curModel === opt.model;
+                          return (
+                            <button
+                              key={`${opt.providerId}:${opt.model}`}
+                              type="button"
+                              className={`btn ghost sm ${isCur ? 'active' : ''}`}
+                              onClick={() => {
+                                saveAgent({ ...curAg, providerId: opt.providerId, model: opt.model });
+                                setModelPickerOpen(false);
+                              }}
+                              style={{
+                                justifyContent: 'space-between',
+                                fontSize: 11,
+                                padding: '4px 7px',
+                                textAlign: 'start',
+                                overflow: 'hidden',
+                              }}
+                            >
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {opt.model}
+                              </span>
+                              <span className="muted" style={{ fontSize: 9.5, flexShrink: 0, marginInlineStart: 6 }}>
+                                {opt.providerName}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {isRunning && activeRun?.id ? (
+                <button
+                  type="button"
+                  className="btn danger sm"
+                  aria-label={isAr ? '????? / ?????' : 'Stop / Cancel'}
+                  style={{ padding: '4px 10px', fontSize: 11.5, borderRadius: 8, flexShrink: 0 }}
+                  onClick={() => cancelRun(activeRun.id)}
+                >
+                  <span>{isAr ? 'إيقاف' : 'Stop'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn primary sm"
+                  style={{ padding: '4px 10px', fontSize: 11.5, borderRadius: 8, flexShrink: 0 }}
+                  onClick={() => handleSubmit()}
+                  disabled={isRunning || !prompt.trim()}
+                >
+                  <Send size={13} />
+                  <span>{t('start_run')}</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

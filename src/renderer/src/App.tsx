@@ -163,6 +163,26 @@ function App() {
         </main>
       </div>
 
+      {!selectedApproval && pendingApprovals.length > 0 && (
+        <button
+          type="button"
+          className="btn primary"
+          onClick={() => setSelectedApproval(pendingApprovals[0])}
+          style={{
+            position: 'fixed',
+            bottom: 20,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 999,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+          }}
+        >
+          {lang === 'ar'
+            ? `موافقة معلّقة (${pendingApprovals.length}) — اضغط للفتح`
+            : `${pendingApprovals.length} pending approval — click to open`}
+        </button>
+      )}
+
       {selectedApproval && (
         <ApprovalModal
           approval={selectedApproval}

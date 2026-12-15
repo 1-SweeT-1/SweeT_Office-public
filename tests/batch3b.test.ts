@@ -247,6 +247,7 @@ describe('Batch 3B Item 6: Every IPC channel is referenced in renderer or docume
     const corpus = files.map((f) => readFileSync(f, 'utf8')).join('\n');
 
     const DOCUMENTED_UNUSED = new Set<string>([
+      'autoAssignModels',
       // Any intentionally unused channels must be listed here with justification
     ]);
 

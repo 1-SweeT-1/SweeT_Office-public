@@ -169,7 +169,7 @@ describe('Task 14: Major UI & Starwire upgrades', () => {
     await act(async () => {});
 
     expect(screen.getByText(/345 tok/)).toBeTruthy();
-    expect(screen.getByText('gpt-test')).toBeTruthy();
+    expect(screen.getAllByText('gpt-test').length).toBeGreaterThan(0);
 
     const textarea = screen.getByPlaceholderText('اكتب رسالتك هنا...');
     fireEvent.change(textarea, { target: { value: 'كمل من هنا' } });

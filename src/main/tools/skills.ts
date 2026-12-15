@@ -118,6 +118,8 @@ export function getSkillManifestPath(skillId: string): string {
 function collectSkillFiles(dir: string, root: string = dir): string[] {
   const results: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === '__pycache__' || entry.name === '.DS_Store') continue;
+    if (entry.isFile() && (/\.pyc$/i.test(entry.name) || /\.bak(?:-|$)/i.test(entry.name))) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       results.push(...collectSkillFiles(full, root));
@@ -462,6 +464,7 @@ export async function runSkillScript(
         cwd: safeCwd,
         env: buildAllowlistedScriptEnv(
           process.env,
+          { PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1', JOBS: '1' },
           sanitizeScriptEnv(runtime.env),
           input.env ? sanitizeScriptEnv(input.env) : undefined
         ),

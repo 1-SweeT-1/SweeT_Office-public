@@ -261,12 +261,26 @@ export async function startRun(
     host.emit('run_complete', { runId, run });
     return { ok: true, runId };
   } catch (error) {
-    run.status = controller.signal.aborted ? 'cancelled' : 'failed';
-    run.updatedAt = new Date().toISOString();
-    await saveRun(run).catch(() => undefined);
     const state = resolveState(host);
     const secrets = collectSecrets(state);
     const message = scrubSecrets(error instanceof Error ? error.message : String(error), secrets);
+    const errNow = new Date().toISOString();
+    run.status = controller.signal.aborted ? 'cancelled' : 'failed';
+    if (run.steps.length === 0) {
+      run.steps.push({
+        id: nanoid(),
+        agentId: input.agentId || state.agents[0]?.id || 'assistant',
+        turns: [
+          { id: nanoid(), role: 'user', content: input.prompt, createdAt: now },
+          { id: nanoid(), role: 'assistant', content: message, createdAt: errNow },
+        ],
+        status: 'failed',
+        createdAt: now,
+        completedAt: errNow,
+      });
+    }
+    run.updatedAt = errNow;
+    await saveRun(run).catch(() => undefined);
     writeAppLog(
       {
         level: controller.signal.aborted ? 'warn' : 'error',
