@@ -592,8 +592,13 @@ const OfficePage: React.FC = () => {
               onClick={() => {
                 const cid = activeCompany?.id || 'main';
                 const allFiles = (activeRun?.steps || []).flatMap((st: any) => Array.isArray(st.verifiedFiles) ? st.verifiedFiles : []);
-                const lastPath = allFiles.length ? String(allFiles[allFiles.length - 1]?.path || '').replace(/\\/g, '/') : '';
-                const dir = lastPath.includes('/') ? lastPath.slice(0, lastPath.lastIndexOf('/')) : '';
+                let lastPath = allFiles.length ? String(allFiles[allFiles.length - 1]?.path || '').replace(/\\/g, '/') : '';
+                if (!lastPath && activeRun?.steps?.length) {
+                  const allText = activeRun.steps.flatMap((st: any) => (st.turns || []).map((t: any) => String(t.content || ''))).reverse().join(' ');
+                  const m = allText.match(/work\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*/);
+                  if (m) lastPath = m[0];
+                }
+                const dir = lastPath.includes('/') ? (/.[a-z0-9]{1,5}$/i.test(lastPath) ? lastPath.slice(0, lastPath.lastIndexOf('/')) : lastPath) : '';
                 if (dir && window.api?.openWorkspaceFile) window.api.openWorkspaceFile({ companyId: cid, relPath: dir });
                 else window.api?.openWorkspace?.(cid);
               }}
