@@ -514,8 +514,11 @@ export const useRunStore = create<RunState>()(
     },
 
     onApproval: (approval) => {
+      if (!approval?.id) return;
       set((state) => ({
-        pendingApprovals: [...state.pendingApprovals, approval],
+        pendingApprovals: state.pendingApprovals.some((a) => a.id === approval.id)
+          ? state.pendingApprovals
+          : [...state.pendingApprovals, approval],
       }));
     },
 
@@ -597,5 +600,5 @@ export const useRunStore = create<RunState>()(
         // Ignore load errors
       }
     },
-  }))
+  }), { enabled: false })
 );

@@ -699,6 +699,7 @@ export const PixelOfficeCanvas: React.FC<PixelOfficeCanvasProps> = ({
         model: lp?.defaultModel,
         isRunning: propsRef.current.isRunning,
       }).catch(() => pickFallbackBanter());
+      if (!banter) return;
 
       let arrived = 0;
       const onBoth = () => {
@@ -1136,6 +1137,15 @@ export const PixelOfficeCanvas: React.FC<PixelOfficeCanvasProps> = ({
     };
 
     const tick = (now: number) => {
+      if (document.hidden) {
+        lastTs = now;
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      if (now - lastTs < 32) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
       const t = now * 0.001;
@@ -1409,13 +1419,13 @@ export const PixelOfficeCanvas: React.FC<PixelOfficeCanvasProps> = ({
         }
 
         // 3. Y-Sorted Agents + Office Cat + Depth-Ordered Meeting Door
-        type RenderItem = { kind: 'agent'; y: number; agent: PixelOfficeAgentProp } | { kind: 'meetDoor' | 'cat'; y: number };
+        type RenderItem = { kind: 'agent'; y: number; agent: PixelOfficeAgentProp } | { kind: 'meetDoor'; y: number } | { kind: 'cat'; y: number };
         const renderList: RenderItem[] = [
           ...cur.agents
             .filter((a) => Boolean(simRef.current[a.id]))
             .map((a) => ({ kind: 'agent' as const, y: simRef.current[a.id].y + simRef.current[a.id].sepY, agent: a })),
-          { kind: 'cat', y: cat.y },
-          { kind: 'meetDoor', y: 362 },
+          { kind: 'cat' as const, y: cat.y },
+          { kind: 'meetDoor' as const, y: 362 },
         ].sort((a, b) => a.y - b.y);
 
         const activeBubbles: Array<{ x: number; y: number; text: string }> = [];
