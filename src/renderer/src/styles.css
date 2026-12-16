@@ -3653,3 +3653,30 @@ a {
 @media (max-width: 960px) {
   .v2-repo-grid, .v2-tools-grid { grid-template-columns: 1fr; }
 }
+
+/* === SWEET_AGENT_CARDS_UNCLIP === */
+.agent-card,
+[class*="agent-card"],
+[class*="agents-grid"] > * {
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+}
+[class*="agents-grid"] {
+  grid-template-columns: repeat(auto-fill, minmax(275px, 1fr)) !important;
+}
+.agent-card p,
+[class*="agent-card"] p,
+.agent-card .muted,
+[class*="agent-card"] .muted {
+  white-space: normal !important;
+  overflow: hidden !important;
+  display: -webkit-box !important;
+  -webkit-line-clamp: 2 !important;
+  -webkit-box-orient: vertical !important;
+  word-break: break-word !important;
+}
+.agent-card .row,
+[class*="agent-card"] .row {
+  flex-wrap: wrap !important;
+  min-width: 0 !important;
+}

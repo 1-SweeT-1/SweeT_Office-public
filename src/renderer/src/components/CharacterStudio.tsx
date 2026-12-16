@@ -1,3 +1,4 @@
+import PixelStudioPreview from './PixelStudioPreview';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, Upload, Check, Send } from 'lucide-react';
 import type { AgentAppearance, Provider } from '@shared/types';
@@ -70,7 +71,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
     {
       role: 'bot',
       text: isAr
-        ? 'ارفع صورة مرجعية أو صف الشخصية واختر الموديل، وسأجهزلك الأشكال الثلاثة (أمامي / خلفي / جانبي) للموافقة.'
+        ? 'ارفع صورة مرجعية أو صف الشخصية واختر الموديل، وسأجهزلك شكل الشخصية (4 اتجاهات) للموافقة.'
         : 'Upload a reference photo or describe the character and choose a model; preview Front/Back/Side before approving.',
     },
   ]);
@@ -238,10 +239,21 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
         border: '1px solid var(--border)',
       }}
     >
+      <PixelStudioPreview
+        shirtColor={draft.shirtColor}
+        jacketColor={draft.jacketColor}
+        hairColor={draft.hairColor}
+        skinTone={draft.skinTone}
+        accessory={draft.accessory}
+        designPrompt={draft.designPrompt}
+      />
+      {/* HIDE_LEGACY_STUDIO_BODY */}
+      <div style={{ display: 'none' }}>
+
       <div className="row between wrap" style={{ gap: 8 }}>
         <div className="row" style={{ gap: 6 }}>
           <Sparkles size={15} />
-          <strong style={{ fontSize: 13 }}>{isAr ? 'مصمم الشخصية (3 اتجاهات)' : 'Character Studio (3 Poses)'}</strong>
+          <strong style={{ fontSize: 13 }}>{isAr ? 'تخصيص الألوان والإكسسوارات (4 اتجاهات)' : 'Character Studio (3 Poses)'}</strong>
         </div>
         <label className="btn ghost sm" style={{ cursor: 'pointer', fontSize: 11.5 }}>
           <Upload size={13} />
@@ -251,7 +263,7 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
       </div>
 
       {/* 3 Directional Poses (Front / Back / Side) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+      <div style={{ /* HIDE_OLD_3POSE */ display: 'none', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
         {[
           { key: 'front', ref: frontRef, label: isAr ? 'أمامي (Front)' : 'Front' },
           { key: 'back', ref: backRef, label: isAr ? 'خلفي (Back)' : 'Back' },
@@ -420,10 +432,10 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
         <span className="small muted" style={{ fontSize: 11 }}>
           {approved
             ? isAr
-              ? '✓ تم اعتماد الأشكال الثلاثة (Front / Back / Side) وجاهز للحفظ'
+              ? '✓ تم اعتماد شكل الشخصية وجاهز للحفظ'
               : '✓ All 3 poses approved & ready to save'
             : isAr
-              ? 'اضغط موافق لاعتماد الأشكال الثلاثة على الوكيل'
+              ? 'اضغط موافق لاعتماد الشكل على الوكيل'
               : 'Click Approve to attach 3 poses'}
         </span>
         <button
@@ -432,9 +444,11 @@ export const CharacterStudio: React.FC<CharacterStudioProps> = ({
           onClick={handleApprove}
         >
           <Check size={14} />
-          <span>{isAr ? 'موافق — اعتماد الـ 3 أشكال' : 'Approve & apply 3 poses'}</span>
+          <span>{isAr ? 'موافق — اعتماد شكل الشخصية' : 'Approve & apply 3 poses'}</span>
         </button>
       </div>
-    </div>
+    
+      </div>
+</div>
   );
 };

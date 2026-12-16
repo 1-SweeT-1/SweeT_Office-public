@@ -653,7 +653,7 @@ const AgentsPage: React.FC = () => {
             </div>
           )}
 
-          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(275px, 1fr))', gap: 12 }}>
             {departments
               .filter((d: any) => !activeCompany?.id || !d.companyId || d.companyId === activeCompany.id)
               .map((d: any) => {
@@ -986,7 +986,7 @@ const AgentsPage: React.FC = () => {
                 { id: 'identity', ar: 'الهوية والنموذج', en: 'Identity & Model' },
                 { id: 'prompt', ar: 'التعليمات وملفات SKILL.md', en: 'Prompt & SKILL.md' },
                 { id: 'skills', ar: `المهارات والأدوات (${(formData.skills || []).length} + ${(formData.tools || []).length})`, en: `Skills & Tools (${(formData.skills || []).length} + ${(formData.tools || []).length})` },
-                { id: 'avatar', ar: 'الشخصية (3 اتجاهات)', en: 'Character (3-Pose)' },
+                { id: 'avatar', ar: 'الشخصية (4 اتجاهات)', en: 'Character (3-Pose)' },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -1205,7 +1205,7 @@ const AgentsPage: React.FC = () => {
 
                   <div>
                     <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>{lang === 'ar' ? 'المهارات المثبتة' : 'Installed Skills'}</div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 8 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(275px, 1fr))', gap: 8 }}>
                       {(() => {
                         const currentSkills = formData.skills || [];
                         const idSet = new Set<string>([...availableSkills.map((s) => s.id), ...currentSkills]);
@@ -1235,7 +1235,7 @@ const AgentsPage: React.FC = () => {
 
                   <div>
                     <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>{lang === 'ar' ? 'الأدوات المسموحة للوكيل (Tools)' : 'Allowed Tools'}</div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(275px, 1fr))', gap: 8 }}>
                       {AVAILABLE_TOOLS.map((tool) => {
                         const currentTools = formData.tools || [];
                         const enabled = currentTools.includes(tool.id);

@@ -22,8 +22,10 @@ import { useAppStore } from '../store/appStore';
 import { useRunStore } from '../store/runStore';
 import { getRunTitle, translateStatus } from '../../../shared/runtime-status';
 import MarkdownView from '../components/MarkdownView';
+import ChatDockCustomizer from '../components/ChatDockCustomizer';
 import { RunMode } from '@shared/types';
 
+const PixelOfficeCanvas = React.lazy(() => import('../components/PixelOfficeCanvas'));
 const Office3DModal = React.lazy(() =>
   import('../components/Office3DModal').then((m) => ({ default: m.Office3DModal }))
 );
@@ -131,7 +133,6 @@ const OfficePage: React.FC = () => {
   const [chatQuery, setChatQuery] = useState('');
   const [chatScope, setChatScope] = useState<'agent' | 'all'>('agent');
   const [hideFailedRuns, setHideFailedRuns] = useState(true);
-  const fitMode = 'fit' as const;
   const [elapsedSec, setElapsedSec] = useState(0);
   useEffect(() => {
     const onEsc = (e: KeyboardEvent) => {
@@ -483,17 +484,12 @@ const OfficePage: React.FC = () => {
 
         <div style={{ minHeight: 0, height: '100%' }}>
           <React.Suspense fallback={<div className="card pad-lg muted small">{isAr ? 'جاري تحميل المكتب...' : 'Loading Office...'}</div>}>
-            <Office3DModal
-              open={true}
-              embedded={true}
-              hideHeader={true}
-              fitMode={fitMode}
-              onClose={() => {}}
+            <PixelOfficeCanvas
+              agents={threeAgents}
+              providers={providers}
+              selectedAgentId={activeAgentId}
               isRunning={isRunning}
               lang={lang}
-              mode={mode}
-              agents={threeAgents}
-              selectedAgentId={activeAgentId}
               activePrompt={isRunning ? (activeRun?.prompt || lastSubmittedPrompt || '') : ''}
               totalTokens={isRunning ? activeRunTokens : 0}
               onSelectAgent={(id) => handleSelectAgent(id, true)}
@@ -653,13 +649,25 @@ const OfficePage: React.FC = () => {
         style={{
           position: 'relative',
           display: 'grid',
-          gridTemplateRows: 'auto 1fr auto',
+          gridTemplateRows: 'auto auto 1fr auto',
           height: '100%',
           minHeight: 0,
           minWidth: 0,
           overflow: 'hidden',
         }}
       >
+        <ChatDockCustomizer
+          agentId={activeAgentId}
+          agentName={getAgentName(activeAgentId)}
+          isRunning={isRunning}
+          onFillPrompt={(txt, autoSend) => {
+            if (autoSend) {
+              void handleSubmit(txt);
+            } else {
+              setPrompt(txt);
+            }
+          }}
+        />
         {/* Top Compact Controls Bar (Sleek 1-row header + Agent strip) */}
         <div style={{ padding: '7px 10px', borderBottom: '1px solid var(--border)', display: 'grid', gap: 6, minWidth: 0 }}>
           <div className="row between" style={{ gap: 6, minHeight: 28, minWidth: 0 }}>
