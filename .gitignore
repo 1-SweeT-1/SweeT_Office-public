@@ -12,3 +12,8 @@ resources/bin/*.dll
 /ledger.json
 /config.json
 /vault.json
+/CLAUDE.md
+/GEMINI.md
+/backups/
+/fix_audit_issues.js
+/fix_renderer_oom.js

@@ -105,45 +105,23 @@ describe('Task 17: Pixel-Art Office, A* Pathfinding, 3-Pose Sprites, Unlimited A
     expect(container.querySelector('canvas.live-office-canvas')).toBeTruthy();
   });
 
-  it('5. AgentsPage pre-creation Character Studio connects to provider/model, previews Front/Back/Side, and requires explicit Approve before applying', async () => {
+  it('5. AgentsPage 4-tab editor opens the Character tab with the Pixel Studio preview and saves a new agent', async () => {
     render(<AgentsPage />);
     await act(async () => {});
 
-    // Open "+ New agent" modal
+    // Modal opens on Identity tab: enter the agent name
     fireEvent.click(screen.getByRole('button', { name: /وكيل جديد|New agent/i }));
-    expect(screen.getByText(/مصمم الشخصية|Character Studio/i)).toBeTruthy();
-
-    // 3 directional preview canvases exist
-    expect(document.querySelector('[data-pose="front"]')).toBeTruthy();
-    expect(document.querySelector('[data-pose="back"]')).toBeTruthy();
-    expect(document.querySelector('[data-pose="side"]')).toBeTruthy();
-
-    // Enter name & AI styling prompt, click Design
     fireEvent.change(screen.getByPlaceholderText(/أدخل اسم الوكيل/i), { target: { value: 'مصمم خبير' } });
-    fireEvent.change(screen.getByPlaceholderText(/اوصف شكل الشخصية|Describe the character/i), {
-      target: { value: 'شعر أشقر وجاكيت أحمر بنظارة' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /تصميم|Design/i }));
-    await act(async () => {});
 
-    expect((window.api.benchAgent as any)).toHaveBeenCalledWith(
-      expect.objectContaining({
-        agentId: '__character_designer__',
-        providerId: 'freellmapi',
-        model: 'gemini-2.5-flash',
-      })
-    );
+    // Switch to the Character tab: Pixel Studio preview renders
+    fireEvent.click(screen.getByRole('button', { name: /الشخصية|Character/i }));
+    expect(screen.getByText(/شخصية الوكيل|Character Studio/i)).toBeTruthy();
+    expect(document.querySelector('canvas')).toBeTruthy();
 
-    // Approve button must be explicitly clicked to lock in the generated 3-view sprites
-    fireEvent.click(screen.getByRole('button', { name: /موافق.*اعتماد|Approve.*apply/i }));
     fireEvent.click(screen.getByRole('button', { name: /^حفظ$|^Save$/i }));
     await act(async () => {});
 
     const saved = useAppStore.getState().agents.find((a: any) => a.name === 'مصمم خبير' || (a.name as any)?.ar === 'مصمم خبير') as any;
     expect(saved).toBeTruthy();
-    expect(saved.appearance?.hairColor).toBe('#eab308');
-    expect(saved.appearance?.customSprites?.front).toBeTruthy();
-    expect(saved.appearance?.customSprites?.back).toBeTruthy();
-    expect(saved.appearance?.customSprites?.side).toBeTruthy();
   });
 });

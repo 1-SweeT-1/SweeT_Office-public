@@ -115,7 +115,7 @@ describe('Task 16: Smart Agent Threading & 60fps Canvas Office', () => {
     await act(async () => {});
 
     const grid = container.querySelector('.hq-content') as HTMLElement;
-    expect(grid.style.gridTemplateColumns).toContain('clamp(290px, 32%, 440px)');
+    expect(grid.style.gridTemplateColumns).toContain('clamp(320px, 27%, 410px)');
 
     const convBtn = screen.getByRole('button', { name: /المحادثات|Recent Runs|المهام الأخيرة/i });
     fireEvent.click(convBtn);

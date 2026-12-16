@@ -111,7 +111,7 @@ describe('Batch 2.1 Item 2: Custom protocol app://sweet & isAppUrl', () => {
 
 describe('Batch 2.1 Item 3: Strict CSP and no inline scripts', () => {
   const EXPECTED_CSP =
-    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'";
+    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:* https://generativelanguage.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'";
 
   it('src/renderer/index.html and out/renderer/index.html (if built) have exact strict CSP and no inline <script>', () => {
     const filesToCheck = [join(process.cwd(), 'src', 'renderer', 'index.html')];

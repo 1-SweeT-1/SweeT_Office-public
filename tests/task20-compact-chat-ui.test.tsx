@@ -49,7 +49,7 @@ describe('Task 20 UI: runStore turn preservation and compact OfficePage chat lay
     const { container } = render(React.createElement(OfficePage));
     await act(async () => {});
     const grid = container.querySelector('.hq-content') as HTMLElement;
-    expect(grid.style.gridTemplateColumns).toContain('clamp(290px, 32%, 440px)');
+    expect(grid.style.gridTemplateColumns).toContain('clamp(320px, 27%, 410px)');
     expect(screen.getByRole('button', { name: /طي الشات|توسيع المكتب/i })).toBeTruthy();
   });
 });
