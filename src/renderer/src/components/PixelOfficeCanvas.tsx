@@ -320,7 +320,11 @@ function resolveStyle(a: PixelOfficeAgentProp) {
   };
 }
 
+const GLOBAL_SPRITE_CACHE = new Map<string, CustomSpriteEntry>();
+
 function loadSpriteWithBounds(dataUrl: string): CustomSpriteEntry {
+  const cached = GLOBAL_SPRITE_CACHE.get(dataUrl);
+  if (cached) return cached;
   const entry: CustomSpriteEntry = { img: new Image(), ready: false, isTwoRow: false, boxes: [] };
   entry.img.onload = () => {
     const img = entry.img;
@@ -361,6 +365,8 @@ function loadSpriteWithBounds(dataUrl: string): CustomSpriteEntry {
           }
         }
       }
+          off.width = 0;
+      off.height = 0;
     } catch {
       // Fallback to uniform grid cells
     }
@@ -369,6 +375,11 @@ function loadSpriteWithBounds(dataUrl: string): CustomSpriteEntry {
     entry.ready = true;
   };
   entry.img.src = dataUrl;
+  if (GLOBAL_SPRITE_CACHE.size > 40) {
+    const firstKey = GLOBAL_SPRITE_CACHE.keys().next().value;
+    if (firstKey) GLOBAL_SPRITE_CACHE.delete(firstKey);
+  }
+  GLOBAL_SPRITE_CACHE.set(dataUrl, entry);
   return entry;
 }
 

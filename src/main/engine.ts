@@ -1,3 +1,4 @@
+import { createRequire } from 'module';
 /**
  * Multi-Agent Engine for SweeT Office
  */
@@ -2295,6 +2296,17 @@ export async function executeStep(
     usage: { input: totalInput, output: totalOutput },
     diagnostics,
   });
+
+  // [UNIVERSAL_AUTO_MEMORY_HOOK]
+  try {
+    const _req = createRequire(import.meta.url || __filename);
+    const _autoMem = _req('N:\\Pro\\_tools\\auto-memory.js');
+    if (_autoMem && typeof _autoMem.extractAndSaveMemory === 'function' && initialUserMessage && finalText) {
+      void _autoMem.extractAndSaveMemory(String(initialUserMessage), String(finalText), actualModel || activeModel);
+    }
+  } catch {
+    // Non-fatal: never block or crash agent replies
+  }
 
   return {
     output: cleanOutput,

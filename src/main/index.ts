@@ -150,13 +150,32 @@ function createWindow(): BrowserWindow {
     event.preventDefault();
   });
 
+  const rendererReloadTimestamps: number[] = [];
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    const reason = details?.reason ?? 'unknown';
+    const exitCode = details?.exitCode ?? -1;
+    console.error(`[SweeT Office] render-process-gone: reason=${reason} exitCode=${exitCode}`);
     writeAppLog({
       level: 'error',
       event: 'render_process_gone',
       category: 'crash',
-      message: `reason=${details?.reason ?? 'unknown'} exitCode=${details?.exitCode ?? -1}`,
+      message: `reason=${reason} exitCode=${exitCode}`,
     });
+    if (reason === 'clean-exit') return;
+    const now = Date.now();
+    while (rendererReloadTimestamps.length > 0 && now - rendererReloadTimestamps[0] > 60_000) {
+      rendererReloadTimestamps.shift();
+    }
+    if (rendererReloadTimestamps.length >= 3) {
+      console.error('[SweeT Office] Too many renderer crashes in 60s; skipping auto-reload.');
+      return;
+    }
+    rendererReloadTimestamps.push(now);
+    setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.reload();
+      }
+    }, 1200);
   });
 
   mainWindow.on('closed', () => {
